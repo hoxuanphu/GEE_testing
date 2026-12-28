@@ -12,8 +12,8 @@ from starlette.requests import ClientDisconnect
 
 from .ee_session import _load_dotenv, has_gee_configuration
 from .provider_credentials import (
-    PROVIDERS, CredentialSettingsError, active_credentials, normalize_settings,
-    read_saved, save_settings,
+    CORE_PROVIDERS, PROVIDERS, CredentialSettingsError, active_credentials,
+    normalize_settings, read_saved, save_settings,
 )
 
 
@@ -76,7 +76,7 @@ def get_availability(request: Request):
     }
     missing = {}
     pending = []
-    for provider in PROVIDERS:
+    for provider in CORE_PROVIDERS:
         if provider == 'gee':
             fields = [] if has_gee_configuration() else ['service_account_json']
         elif active_credentials(provider):

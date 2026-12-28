@@ -7,7 +7,9 @@ import tempfile
 
 
 _SETTINGS_DIR = Path(__file__).resolve().parent.parent
-PROVIDERS = ('gee', 'cdse', 's3')
+CORE_PROVIDERS = ('gee', 'cdse', 's3')
+TASKING_PROVIDERS = ('skyfi', 'planet', 'iceye', 'umbra')
+PROVIDERS = CORE_PROVIDERS + TASKING_PROVIDERS
 _GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token'
 
 
@@ -28,6 +30,15 @@ def _required_text(payload, key, limit):
     if key != 'private_key' and not value.isprintable():
         raise CredentialSettingsError('Cấu hình chứa ký tự không hợp lệ.')
     return value
+
+
+def _optional_text(payload, key, limit):
+    value = payload.get(key)
+    if value is None or value == '':
+        return ''
+    if not isinstance(value, str) or len(value) > limit or not value.isprintable():
+        raise CredentialSettingsError('Cấu hình chứa giá trị không hợp lệ hoặc quá dài.')
+    return value.strip()
 
 
 def normalize_settings(provider, payload):
@@ -53,6 +64,25 @@ def normalize_settings(provider, payload):
         return {
             'access_key': _required_text(payload, 'access_key', 256).strip(),
             'secret_key': _required_text(payload, 'secret_key', 1024).strip(),
+        }
+    if provider == 'skyfi':
+        return {
+            'api_key': _required_text(payload, 'api_key', 512).strip(),
+        }
+    if provider == 'planet':
+        result = {'api_key': _required_text(payload, 'api_key', 512).strip()}
+        plan_id = _optional_text(payload, 'plan_id', 128)
+        if plan_id:
+            result['plan_id'] = plan_id
+        return result
+    if provider == 'iceye':
+        return {
+            'client_id': _required_text(payload, 'client_id', 256).strip(),
+            'client_secret': _required_text(payload, 'client_secret', 1024),
+        }
+    if provider == 'umbra':
+        return {
+            'api_token': _required_text(payload, 'api_token', 2048).strip(),
         }
     raise CredentialSettingsError('Nguồn dữ liệu không hợp lệ.')
 
