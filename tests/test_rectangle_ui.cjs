@@ -86,6 +86,7 @@ class Element {
 }
 function fixture(fetchHandler = async () => response({})) {
   const elements = new Map(), requests = [], fits = [], visible = new Set();
+  const mapEvents = new Map();
   const el = id => { if (!elements.has(id)) elements.set(id,new Element(id)); return elements.get(id); };
   for (const match of html.matchAll(/id="([^"]+)"[^>]*>/g)) {
     const element = el(match[1]);
@@ -100,7 +101,9 @@ function fixture(fetchHandler = async () => response({})) {
   container.setPointerCapture = id => { container.captured = id; };
   container.hasPointerCapture = id => container.captured === id;
   container.releasePointerCapture = () => { container.captured = null; };
-  const map = {getContainer:() => container, createPane:() => new Element(), setView() { return this; }, on() {}, off() {},
+  const map = {getContainer:() => container, createPane:() => new Element(), setView() { return this; },
+    on(event, handler) { mapEvents.set(event, handler); }, off() {},
+    fire(event, value) { mapEvents.get(event)?.(value); },
     fitBounds:bounds => fits.push(bounds), hasLayer:layer => visible.has(layer), removeLayer:layer => visible.delete(layer),
     mouseEventToLatLng:event => event.latlng, getCenter:() => ({lat:12,lng:105}),
     latLngToContainerPoint:([lat,lng]) => ({x:lng*100,y:-lat*100}),
@@ -229,6 +232,25 @@ test('scene and S1 GEE requests contain rectangle only; response cannot replace 
   assert.ok(!('radius_m' in f.requests[1].body));
 });
 
+test('point and rectangle selections from a repeated map world use canonical longitude', async () => {
+  const f = fixture();
+  f.map.fire('click', {latlng:{lat:10.8165,lng:466.6736}});
+  assert.equal(f.el('lon').value, '106.67360');
+  assert.equal(f.el('lat').value, '10.81650');
+  await f.rectangle();
+  f.editor.arm();
+  await pointer(f,'pointerdown',1,{lat:12,lng:465});
+  await pointer(f,'pointerup',1,{lat:12.01,lng:465.02});
+  const drawn = f.editor.get();
+  close(drawn.center_lon,105.01);
+  close(drawn.width_m,ROI.draw({lat:12,lng:105},{lat:12.01,lng:105.02}).width_m,1e-6);
+  const [lon,lat] = ROI.point(drawn,1000,0);
+  const resized = ROI.edit(drawn,'e',{}, {lng:lon-360,lat});
+  close(resized.width_m,2000,1e-6);
+  const crossing = ROI.draw({lat:12,lng:179.99},{lat:12.01,lng:180.02});
+  assert.match(ROI.validate(crossing), /đường đổi ngày/);
+});
+
 test('choosing any SAR scene within an orbit changes preview, source details and download together', async () => {
   const up = {...scene(), orbit_pass:'ASCENDING', scene_id:'up', coverage_pct:99.995,
     preview_url:'/up.png', download_url:'/download?orbit_pass=ASCENDING',
@@ -248,6 +270,10 @@ test('choosing any SAR scene within an orbit changes preview, source details and
   const ascending = first.children[0];
   const alternate = other.children[0];
   const descending = downRow.children[0];
+  const selectedPanel = () => [first, other, downRow].flatMap(row => row.children).find(child => child.className === 'scene-inline-details');
+  assert.ok(selectedPanel(), 'the selected scene must own its preview and download controls');
+  assert.ok(selectedPanel().children.includes(f.el('preview')));
+  assert.ok(first.children.includes(selectedPanel()));
   assert.match(upTitle.textContent, /ASCENDING.*2/);
   assert.match(downTitle.textContent, /DESCENDING.*1/);
   assert.match(descending.textContent, /69\.01%/);
@@ -255,10 +281,12 @@ test('choosing any SAR scene within an orbit changes preview, source details and
   const fullLink = () => details.children.find(child => child.href?.includes('extent=scene'));
   assert.equal(fullLink().href, up.full_scene_download_url);
   await alternate.fire('click');
+  assert.ok(other.children.includes(selectedPanel()));
   assert.equal(f.el('dl').href, earlier.download_url);
   assert.equal(f.el('preview').src, '/earlier.png');
   assert.equal(fullLink().href, earlier.full_scene_download_url);
   await descending.fire('click');
+  assert.ok(downRow.children.includes(selectedPanel()));
   assert.equal(descending['aria-pressed'], 'true');
   assert.equal(ascending['aria-pressed'], 'false');
   assert.equal(f.el('dl').href, down.download_url);
@@ -294,7 +322,7 @@ test('rectangle catalogue searches use envelope endpoint, retain cloud controls 
   assert.equal(f.requests[0].url,'/api/scene-catalog'); assert.equal(saved.source,'aws'); assert.equal(saved.cloud_min,0); assert.equal(saved.cloud_max,100);
   assert.equal(saved.width_m,8000); assert.ok(!('radius_m' in saved));
   const row = f.el('sceneCatalogRows').children[0];
-  const crop = row.children.find(child => String(child.href).startsWith('/api/s2/aws/download?'));
+  const crop = row.children[1].children.find(child => String(child.href).startsWith('/api/s2/aws/download?'));
   const original = crop.href; assert.equal(new URL(crop.href,'http://localhost').searchParams.get('height_m'),'2000');
   f.editor.set({...base,height_m:5000}); assert.equal(crop.href,original); assert.equal(f.el('sceneCatalogResults').hidden,true);
   f.el('least_cloud_enabled').checked=false; f.el('cloud_min').value='12'; f.el('cloud_max').value='48';
@@ -326,11 +354,11 @@ test('catalogue rows lazily load only thumbnail URLs for their own snapshot posi
   };
   f.run('renderSceneCatalog(cataloguePage)');
   const [first, second] = f.el('sceneCatalogRows').children;
-  const thumbnail = first.children.find(node => node.className === 'scene-catalog-thumbnail');
+  const thumbnail = first.children[0].children.find(node => node.className === 'scene-catalog-thumbnail');
   assert.ok(thumbnail);
   assert.equal(thumbnail.children[0].loading, 'lazy');
   assert.equal(thumbnail.children[0].src, '/api/scene-catalog/search/thumbnail/2');
-  assert.ok(!second.children.some(node => node.className === 'scene-catalog-thumbnail'));
+  assert.equal(second.children[0].children[0].children.length, 0);
 });
 
 test('GEE catalogue offers both download extents for the correct page row', () => {
@@ -344,9 +372,9 @@ test('GEE catalogue offers both download extents for the correct page row', () =
     parameters:{source:'gee', dataset:'sentinel2', selection_mode:'point', cloud_min:0, cloud_max:100}};
   f.run('renderSceneCatalog(cataloguePage)');
   const [correct, other] = f.el('sceneCatalogRows').children;
-  assert.ok(correct.children.some(node => node.href === url && /ROI/.test(node.textContent)));
-  assert.ok(correct.children.some(node => node.href === url + '?extent=scene' && /nguyên cảnh/i.test(node.textContent)));
-  assert.ok(other.children.every(node => node.href !== url + '?extent=scene'));
+  assert.ok(correct.children[1].children.some(node => node.href === url && /ROI/.test(node.textContent)));
+  assert.ok(correct.children[1].children.some(node => node.href === url + '?extent=scene' && /nguyên cảnh/i.test(node.textContent)));
+  assert.ok(other.children[1].children.every(node => node.href !== url + '?extent=scene'));
 });
 test('time series rectangle body omits radius and survives page/download snapshot flow', async () => {
   const f = fixture(async url => response(url === '/api/timeseries/jobs'
@@ -391,7 +419,7 @@ test('CDSE rectangle catalogue offers band crop and explicitly uncropped ZIP wit
   });
   await f.rectangle(); f.el('dataset').value='s2'; f.el('s2_source').value='cdse'; await f.el('dataset').fire('change');
   await f.el('btnSearch').fire('click');
-  const children=f.el('sceneCatalogRows').children[0].children;
+  const children=f.el('sceneCatalogRows').children[0].children[1].children;
   const bands=children.find(child => String(child.href).startsWith('/api/s2/bands?'));
   const query=new URL(bands.href,'http://localhost').searchParams;
   assert.equal(query.get('selection_mode'),'rectangle'); assert.equal(query.get('action'),'download');

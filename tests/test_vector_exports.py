@@ -146,6 +146,7 @@ class VectorExports(unittest.TestCase):
             write_raster(target)
             return dict(crs='EPSG:4326', transform=[1, 0, 0, 0, -1, 4], width=6, height=4)
         with patch.object(timeseries, 'load_timeseries_scene', return_value='image'), \
+                patch.object(timeseries.shutil, 'disk_usage', return_value=SimpleNamespace(free=10**12)), \
                 patch('ee.Geometry', return_value='saved-geometry') as geometry, \
                 patch.object(timeseries, 'download_geotiff', return_value=[]) as export, \
                 patch.object(timeseries, 'merge_band_tiffs', side_effect=lambda urls, path, **kw: write_raster(path)) as merge, \

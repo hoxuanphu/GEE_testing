@@ -76,9 +76,13 @@
     } else map.removeLayer(outline);
   }
   function describeRoi() {
-    roiStatus.textContent = activeRoi
-      ? `${mode && mode.value === 'vector' ? 'ROI đang dùng' : 'ROI vector đã lưu, chưa kích hoạt'}: ${activeRoi.name || activeRoi.roi_id}. ${roiSummary}`
-      : 'Chưa có ROI vector được áp dụng.';
+    if (!activeRoi) {
+      roiStatus.textContent = 'Chưa có ROI vector được áp dụng.';
+      return;
+    }
+    const areaKm2 = window.RoiArea?.geometryAreaKm2(activeRoi.geometry);
+    const areaTxt = areaKm2 != null ? ` · Diện tích: ${window.RoiArea.formatKm2(areaKm2)}` : '';
+    roiStatus.textContent = `${mode && mode.value === 'vector' ? 'ROI đang dùng' : 'ROI vector đã lưu, chưa kích hoạt'}: ${activeRoi.name || activeRoi.roi_id}${areaTxt}. ${roiSummary}`;
   }
   function clearRoi() {
     cancelApply();
