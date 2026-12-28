@@ -2,11 +2,13 @@
 
 Satellite Workspace là ứng dụng web cục bộ để tìm, xem trước và tải dữ liệu
 viễn thám theo vùng quan tâm (ROI). Backend FastAPI phục vụ giao diện bản đồ
-Leaflet và các luồng Google Earth Engine (GEE), Copernicus Data Space (CDSE),
-AWS Earth Search và Esri. Khả năng tìm và tải phụ thuộc nguồn dữ liệu, vùng,
-loại sản phẩm và quyền truy cập.
+Leaflet và kết nối Google Earth Engine (GEE), Copernicus Data Space (CDSE),
+AWS Earth Search, Esri, ICEYE Open Data và Umbra Open Data. Ứng dụng cũng có
+công cụ dự báo cơ hội chụp và mô phỏng dịch vụ phân tích. Khả năng tìm và tải
+phụ thuộc nguồn dữ liệu, vùng, loại sản phẩm và quyền truy cập.
 
 [Bắt đầu](#bắt-đầu) · [Giao diện](#giao-diện) · [Nguồn dữ liệu](#nguồn-dữ-liệu) ·
+[Tasking](#tasking) · [Phân tích](#phân-tích) ·
 [Time series](#time-series) · [Tiến trình tải](#tiến-trình-tải) ·
 [API và cấu trúc mã](#api-và-cấu-trúc-mã) · [Kiểm thử](#kiểm-thử) ·
 [Lịch sử thay đổi](LICH_SU_THAY_DOI.md)
@@ -23,10 +25,11 @@ git lfs install --local
 git lfs pull
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
-Mở <http://127.0.0.1:8000>; tài liệu API tự sinh ở
+Mở <http://127.0.0.1:8000> để vào trang giới thiệu rồi chọn **Mở bản đồ**, hoặc
+mở trực tiếp <http://127.0.0.1:8000/data>. Tài liệu API tự sinh ở
 <http://127.0.0.1:8000/docs>. Giao diện cần Leaflet trong `static/vendor/leaflet/`,
 gồm JavaScript, CSS và thư mục ảnh đi kèm.
 
@@ -69,12 +72,20 @@ khoản phải có quyền truy cập collection tương ứng. CDSE S3 dùng
 `Access_Key_S3` và `Secret_Key_S3`; các endpoint OData cũ dùng `CDSE_USERNAME`
 và `CDSE_PASSWORD`. Không đưa khóa hoặc mật khẩu vào Git.
 
-Đây là ứng dụng cho máy cục bộ hoặc môi trường tin cậy: job, snapshot và API
-chưa có xác thực/phân quyền người dùng. Cần bổ sung các cơ chế đó trước khi
-công khai qua mạng. `GET /api/health` báo trạng thái backend; `ee_initialized`
+Khóa báo giá Tasking là tùy chọn. Có thể cấu hình SkyFi, Planet, ICEYE hoặc
+Umbra trong **Cấu hình nguồn** hoặc qua các biến tương ứng trong `.env.example`.
+ICEYE Open Data và Umbra Open Data dùng danh mục công khai riêng.
+
+API của bản desktop nhận yêu cầu từ trình duyệt cùng origin hoặc công cụ chạy
+trực tiếp trên loopback. Truy cập qua LAN hoặc reverse proxy cần triển khai
+cấu hình xác thực và phân quyền riêng. `GET /api/health` báo trạng thái backend. `ee_initialized`
 có thể là `false` cho tới khi một thao tác cần GEE được gọi.
 
 ## Giao diện
+
+Trang giới thiệu `/home` có bộ sưu tập ảnh mẫu và liên kết mở bản đồ tại vị trí
+mẫu. Không gian làm việc `/data` có các lối vào **Tasking** và **Phân tích**.
+Có thể vào thẳng hai mục bằng `/data#tasking` và `/data#analytics`.
 
 - **Khám phá**: chọn ROI, nguồn, vệ tinh, ngày và thông số; tìm ảnh hoặc bắt đầu
   tải theo năm. **Tùy chọn nâng cao** chứa time series, band và tùy chọn ghép.
@@ -88,6 +99,21 @@ có thể là `false` cho tới khi một thao tác cần GEE được gọi.
 Thanh đầu trang cho phép chọn giao diện sáng, tối hoặc theo hệ thống. Trên màn
 hình hẹp, bảng thao tác nằm dưới bản đồ. Bản đồ nền và nguồn ảnh cần kết nối
 mạng; một cảnh giao ROI không đồng nghĩa toàn ROI có dữ liệu hoặc không có mây.
+
+Trong **Vùng quan tâm**, bấm **Xuất ROI GeoJSON** để lưu vùng đang chọn ở WGS84.
+Hỗ trợ vùng quanh điểm, chữ nhật xoay, khung GeoTIFF mẫu, địa giới và ROI vector
+đã áp dụng; giữ các lỗ và phần rời của polygon. Không cần tìm ảnh trước khi xuất.
+Khi ROI đã có hình học hợp lệ, giao diện hiển thị diện tích theo km².
+
+Trong danh sách kết quả, chọn mục ảnh để mở thumbnail lớn và các nút tải ngay
+dưới mục đó. Với ảnh đồng khung, chọn cảnh tự mở preview và đưa nút **Kiểm tra
+trước tải** cùng phần xác nhận tới ngay dưới ảnh; quy trình kiểm tra và xác nhận
+vẫn được áp dụng cho toàn bộ các cảnh đã chọn.
+
+Khi cảnh có ảnh xem trước định vị được, ảnh có thể phủ trực tiếp trên bản đồ.
+Dùng **Theo ROI**, **Toàn cảnh** hoặc **Tắt xem trước** để đổi phạm vi hiển thị.
+Một số cảnh Sentinel-1 GEE cho phép đổi phân cực của ảnh xem trước. Phạm vi
+tải được chọn riêng qua nút tải của cảnh.
 
 ### Chọn vùng
 
@@ -109,8 +135,8 @@ vì âm thầm chuyển sang vùng khác.
 
 Trong **Cách chọn vùng**, chọn **Đồng khung GeoTIFF mẫu** và tải lên một
 `.tif`/`.tiff` tối đa 512 MiB. Backend chỉ đọc metadata khung, sau đó xóa tệp
-upload; dữ liệu pixel mẫu không được dùng để xuất ảnh. Hỗ trợ Sentinel-2 SR
-và Sentinel-1 SAR qua GEE.
+upload; dữ liệu pixel mẫu không được dùng để xuất ảnh. Hỗ trợ Sentinel-2
+L2A/L1C và Sentinel-1 SAR qua GEE.
 
 - **Đồng biên** giữ CRS, hướng và biên; pixel xấp xỉ độ phân giải được chọn,
   cần CRS chiếu theo mét.
@@ -127,13 +153,24 @@ Sản phẩm gồm TIFF và manifest, có thể tải từng ảnh hoặc ZIP kh
 
 | Nguồn / sản phẩm | Cách dùng và giới hạn chính |
 |---|---|
-| Sentinel-2 SR, Landsat 8/9 SR, Planet NICFI, Dynamic World qua GEE | Tìm, xem trước và xuất theo ROI được hỗ trợ. NICFI là composite theo kỳ của nguồn; Dynamic World là dữ liệu phân loại. |
+| Sentinel-2 L2A/L1C, Landsat 8/9 SR, Planet NICFI, Dynamic World qua GEE | Tìm, xem trước và xuất theo ROI được hỗ trợ. NICFI là composite theo kỳ của nguồn; Dynamic World là dữ liệu phân loại. |
 | Sentinel-1 SAR GEE | Tìm theo hướng bay và phân cực. Cảnh riêng lẻ có hai tùy chọn: tải theo vùng hoặc tải nguyên cảnh trên lưới gốc. Ảnh ghép nhiều cảnh tải theo vùng. Giá trị SAR giữ đơn vị dB của nguồn. |
-| Sentinel-1 GRD/SLC, Sentinel-2 L2A, Sentinel-3 CDSE | Tìm catalogue và tải tùy sản phẩm/quyền truy cập; ZIP là nguyên sản phẩm. Gợi ý cặp SLC chỉ hỗ trợ chọn dữ liệu InSAR, không tạo interferogram. |
-| Sentinel-2 L2A AWS | Tìm catalogue và tải/cắt các band COG theo luồng được hỗ trợ. |
+| Sentinel-1 GRD/SLC, Sentinel-2 L2A/L1C, Sentinel-3 CDSE | Tìm catalogue và tải tùy sản phẩm, quyền truy cập. ZIP chứa nguyên sản phẩm. Gợi ý cặp SLC hỗ trợ chọn dữ liệu cho quy trình InSAR. |
+| Sentinel-1 OCN Level-2 CDSE | Tìm sản phẩm đại dương theo điểm, khoảng ngày và vệ tinh. Tải ZIP nguyên sản phẩm qua OData hoặc CDSE S3 tùy cấu hình. Nội dung về gió, sóng và dòng chảy tùy sản phẩm. |
+| Sentinel-1 IW RAW Level-0 CDSE | Tìm cảnh theo điểm hoặc tỉnh/thành phố và chọn theo hướng quỹ đạo. Nút **Tải RAW ZIP** đóng gói nguyên cây `.SAFE` từ CDSE S3 bằng khóa S3 đã cấu hình. Kết quả là dữ liệu radar thô Level-0. |
+| Sentinel-2 L2A/L1C AWS Earth Search | Tìm catalogue và tải/cắt theo luồng và tài sản band khả dụng của từng cảnh. |
 | Sentinel-5P OFFL GEE | Tìm từng ảnh NO2, SO2, CO, CH4, O3, HCHO hoặc AAI; tải GeoTIFF một band cho từng ảnh. |
+| Umbra Open Data | Tìm và tải toàn cảnh GEC (GeoTIFF) hoặc SICD (NITF) cùng metadata. |
+| ICEYE Open Data | Tìm và tải toàn cảnh GRD, SLC hoặc CSI (Cloud Optimized GeoTIFF) cùng metadata. |
 | ALOS AW3D30, SRTM, Copernicus GLO-30 qua GEE | Tải DEM/DSM 30 m theo ROI; ALOS và Copernicus là DSM, không phải DTM đất trống. |
 | Esri World Imagery | Tải nền RGB dạng job theo điểm, chữ nhật, xã/phường hoặc bbox. Đây là ảnh mosaic hiển thị, không phải surface reflectance; không bảo đảm ngày chụp hay độ phân giải nguồn. |
+
+Chọn **Mức xử lý Sentinel-2** trong nhóm **Nguồn dữ liệu** khi dùng GEE, CDSE
+hoặc AWS Earth Search. Mặc định là **L2A** (phản xạ bề mặt). **L1C** là phản xạ
+đỉnh khí quyển, có band B10 và không có lớp SCL. Với GEE, hai mức tương ứng
+với `COPERNICUS/S2_SR_HARMONIZED` và `COPERNICUS/S2_HARMONIZED`. Ảnh ghép L1C
+dùng QA60 để mask mây ở nơi có dữ liệu. Khi đồng khung L1C, thứ tự ít mây dựa
+trên tỷ lệ mây toàn tile và ảnh xuất giữ nguyên pixel mây.
 
 GeoTIFF Sentinel-1 GEE nhúng thông tin cảnh nguồn trong `SAR_SOURCES`, gồm mã cảnh,
 thời điểm chụp, vệ tinh, hướng bay, quỹ đạo và phân cực khi GEE cung cấp. Ảnh ghép
@@ -150,6 +187,46 @@ Giá trị là lượng cột khí, tỷ lệ trộn CH4 hoặc chỉ số aeros
 GeoTIFF giữ giá trị và mask của sản phẩm. Phần giao ROI vẫn có thể không có
 pixel hợp lệ. Quyền truy cập và điều khoản sử dụng dữ liệu do từng nhà cung cấp
 quy định.
+
+### ICEYE Open Data
+
+Chọn **ICEYE Open Data (SAR)**, bấm **Tạo danh mục ICEYE** và chọn GRD
+(ảnh cường độ), SLC (ảnh phức có pha) hoặc CSI (ảnh màu). Bấm **Tìm ảnh ICEYE**
+để tìm các cảnh giao ROI có tệp tương ứng. Ảnh xem trước dùng Quicklook hoặc GRD
+cùng cảnh. Tệp tải giữ tên gốc trên S3. Dữ liệu theo CC BY 4.0, cần ghi công
+ICEYE. [AWS Open Data Registry](https://registry.opendata.aws/iceye-opendata/)
+
+### Umbra Open Data
+
+Trong **Khám phá**, chọn **Umbra Open Data (SAR)**. Lần đầu, bấm **Tạo danh
+mục Umbra** và chờ trạng thái đồng bộ hoàn tất. Ứng dụng lưu chỉ mục metadata
+trong thư mục `umbra/` dưới `GEE_DOWNLOADS_DIR`. Không cần tài khoản AWS.
+Với danh mục cũ chỉ có GEC, bấm **Cập nhật danh mục Umbra** một lần để thêm
+SICD. Chọn SICD để tải ảnh phức NITF. Ảnh xem trước dùng GEC cùng cảnh khi có.
+Ở những lần sau, dùng **Cập nhật danh mục Umbra** để lấy các cảnh mới. Nếu cập
+nhật gặp lỗi, trạng thái sẽ cho biết khi ứng dụng đang dùng danh mục trước đó.
+
+Chọn ROI, sau đó bấm **Tìm ảnh Umbra** để tìm trên toàn bộ danh mục đã đồng bộ.
+Kết quả hiện footprint, kích thước tệp, vệ tinh, phân cực
+và độ phân giải SAR khi có metadata. Ảnh xem trước phụ thuộc thumbnail hoặc
+overview COG của cảnh. **Tải toàn cảnh GEC** giữ tệp GeoTIFF nguồn, kể cả phần
+nằm ngoài ROI. Có thể theo dõi hoặc hủy trong **Tiến trình tải**, và lấy JSON
+kèm theo bằng **Tải metadata**.
+
+Với API Umbra, mở `download_url` và theo chuyển hướng `307` để bắt đầu một
+lượt riêng, ví dụ dùng `curl.exe -L`. Sau khi hủy, mở lại link ban đầu để tạo
+lượt mới. URL có mã của lượt đã hủy trả `409`.
+
+Máy chủ tải tối đa 4 ảnh Umbra đồng thời, mỗi ảnh tối đa 4 phần song song
+và dùng chung 12 luồng đọc nền. Máy chủ kiểm tra ETag và vị trí từng phần,
+tự kết nối lại từ byte còn thiếu khi đọc chậm hoặc mất kết nối. Nếu trình
+duyệt còn giữ tệp dở và gửi `Range`, máy chủ hỗ trợ tải tiếp. Mở lại liên kết
+mà không gửi `Range` sẽ tải từ đầu.
+
+Độ phủ và lịch chụp phụ thuộc danh mục công khai của Umbra. Một cảnh giao ROI
+có thể chỉ phủ một phần vùng. Dữ liệu theo CC BY 4.0, cần ghi công Umbra khi
+sử dụng. [AWS Open Data Registry](https://registry.opendata.aws/umbra-open-data/) ·
+[Giấy phép Umbra Open Data](https://umbra.space/open-license).
 
 ### Ghép cảnh và chất lượng
 
@@ -171,6 +248,25 @@ Mở **Đếm ảnh và xuất CSV**, chọn ROI, nguồn và khoảng ngày, r�
 CSV tương ứng snapshot của lần đếm đó, gồm metadata/ID và ngày theo nguồn. Đếm
 metadata không tải raster, không xác nhận mọi cảnh sẽ tải thành công hoặc có dữ
 liệu hợp lệ trên toàn ROI. Giới hạn và khả năng lọc phụ thuộc nguồn.
+
+## Tasking
+
+Vào **Tasking**, chọn ROI, khoảng thời gian và nhóm vệ tinh. Ứng dụng dùng dữ
+liệu quỹ đạo từ CelesTrak và mô hình SGP4 để dự báo cơ hội chụp. Các cơ hội này
+là ước tính. Nhà cung cấp quyết định lịch chụp khả dụng.
+
+Bảng giá hiển thị nguồn của từng mức giá. Với cấu hình phù hợp, ứng dụng có
+thể truy vấn API báo giá. Khi không lấy được giá trực tiếp, bảng hiển thị giá
+tham chiếu nếu có. Giỏ hàng và xác nhận đơn chạy mô phỏng trong trình duyệt.
+Có thể tải biên nhận hoặc kế hoạch mô phỏng dạng JSON.
+
+## Phân tích
+
+Vào **Phân tích** để chọn dịch vụ như phát hiện đối tượng, theo dõi biến động,
+ngập lụt, nông nghiệp hoặc địa hình. Chọn ROI và tham số rồi bấm **Chạy mô phỏng**
+để xem lớp kết quả mẫu, báo cáo và tải GeoJSON mô phỏng khi có kết quả.
+Giá, đơn hàng và thanh toán trong mục này cũng là mô phỏng. Kết quả được tạo
+trong trình duyệt từ ROI và tham số đã chọn.
 
 ## Time series
 
@@ -210,6 +306,11 @@ dừng là yêu cầu tại điểm an toàn; thao tác mạng hoặc cảnh đa
 cần thêm thời gian. Sentinel-2 có checkpoint chặn cập nhật worker khi đánh dấu
 hủy, nhưng thao tác mạng đang chờ có thể chưa kết thúc ngay.
 
+Trong **Tiến trình tải**, có thể đặt số lượt tải ZIP đồng thời cho các endpoint
+ZIP CDSE Sentinel-1/Sentinel-2. Để trống để dùng chế độ tự động, điều tiết theo
+kích thước sản phẩm và kênh S3 hoặc OData. Giới hạn thủ công áp dụng trong
+phiên chạy máy chủ hiện tại.
+
 **Xóa khỏi danh sách** ẩn tác vụ đã kết thúc; tệp vẫn theo thời hạn lưu của
 luồng tương ứng. Với time series một ZIP và theo năm, **Xóa cả tệp** cho biết
 số tệp/dung lượng để xác nhận trước khi xóa. Không thể xóa tác vụ đang hoạt
@@ -221,6 +322,8 @@ tính. Khi tải từ danh sách cảnh GEE hoặc tải nguyên cảnh Sentinel
 hiển thị số tile đã tải, bước chờ ghép, ghép GeoTIFF và gửi tệp. Khi cảnh trước
 bắt đầu ghép, cảnh kế tiếp có thể tải tile. Máy chủ giới hạn một cảnh đang tải
 và một cảnh đang ghép hoặc gửi, đồng thời kiểm tra dung lượng cho cả hai cảnh.
+Lượt tải trực tiếp từ danh sách cảnh GEE dọn bản TIFF tạm ở backend sau khi
+gửi hoặc khi lượt tải dừng. Lưu kết quả cần giữ ở thư mục tải của trình duyệt.
 
 Có thể yêu cầu hủy lượt tải trực tiếp trong tab. Nếu đang chờ một yêu cầu GEE
 phản hồi, máy chủ có thể cần đợi yêu cầu đó trả về hoặc hết thời gian chờ rồi
@@ -274,9 +377,13 @@ schema hoặc mã tương ứng.
 |---|---|
 | Trạng thái, địa giới | `GET /api/health`, `GET /api/admin/provinces`, `GET /api/admin/communes` |
 | Tìm ảnh GEE / SAR | `POST /api/scene`, `POST /api/s1gee/scene`, `POST /api/composite-plan` |
+| Sentinel-1 RAW / OCN CDSE | `GET /api/s1/raw/scenes`, `GET /api/s1/ocn/scenes` |
 | Catalogue và đếm ảnh | `POST /api/scene-catalog`, `POST /api/scene-inventory` |
 | Vector | `POST /api/vectors/import`, `POST /api/vectors/rois` |
 | Sentinel-5P | `GET /api/s5p/products`, `POST /api/s5p/search` |
+| Umbra Open Data | `GET /api/umbra/catalog`, `POST /api/umbra/catalog/refresh`, `POST /api/umbra/search` |
+| ICEYE Open Data | `GET /api/iceye/catalog`, `POST /api/iceye/catalog/refresh`, `POST /api/iceye/search` |
+| Tasking | `GET /api/tasking/satellites`, `POST /api/tasking/opportunities`, `POST /api/tasking/pricing` |
 | Đồng khung | `POST /api/matched-frame/references`, `POST /api/matched-frame/searches`, `POST /api/matched-frame/preflight`, `POST /api/matched-frame/jobs` |
 | Time series | `POST /api/timeseries/search`, `POST /api/timeseries/jobs`, `POST /api/timeseries/batches` |
 | Esri / DEM | `POST /api/esri/jobs`, `GET /api/dem/download` |
@@ -284,6 +391,8 @@ schema hoặc mã tương ứng.
 | Trung tâm tác vụ | `GET /api/tasks`, `POST /api/tasks/{kind}/{id}/cancel`, `DELETE /api/tasks/{kind}/{id}` |
 
 `GET /api/tasks` hỗ trợ `status=all|active|finished`, `offset` và `limit`.
+`PUT /api/tasks/zip-limit?limit=N` đặt giới hạn ZIP đồng thời. Dùng `limit=0`
+để chuyển về chế độ tự động.
 `GET /api/tasks/{kind}/{id}/files` và `DELETE` với `delete_files=true` chỉ hỗ
 trợ kiểm tra/xóa tệp time series một ZIP và theo năm.
 

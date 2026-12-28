@@ -16,6 +16,13 @@ LEAFLET_FILES = (
 )
 TASK_CENTER_FILES = (
     'app/cog_writer.py', 'app/task_center.py', 'app/task_files.py', 'app/task_lock.py', 'static/task-center.js',
+    'app/local_access.py', 'app/s2_products.py', 'app/scene_delivery.py', 'app/task_history.py',
+    'app/umbra_snapshots.py', 'static/roi-export.js',
+)
+MARKETPLACE_FILES = (
+    'index.html', 'marketplace.css', 'marketplace.js',
+    'images/bahamas.webp', 'images/cu-lao-dung.webp',
+    'images/new-orleans.webp', 'images/phnom-penh.webp',
 )
 
 
@@ -25,9 +32,11 @@ def source_names(root):
         cwd=root, check=True, capture_output=True,
     ).stdout.decode('utf-8').split('\0')
     return sorted({'Start.cmd', 'tools/start_workspace.py', LOCK, 'README.md',
-                   'LICH_SU_THAY_DOI.md', 'static/provider-warning.js',
+                   'LICH_SU_THAY_DOI.md', 'static/provider-warning.js', 'static/workspace-map-tools.js',
+                   'app/tasking.py', 'app/tasking_sources.py', 'static/tasking.css', 'static/workspace-tasking.js',
                    *(name for name in names if name),
                    *TASK_CENTER_FILES,
+                   *(f'static/marketplace/{file}' for file in MARKETPLACE_FILES),
                    *(f'{LEAFLET}/{file}' for file in LEAFLET_FILES)})
 
 

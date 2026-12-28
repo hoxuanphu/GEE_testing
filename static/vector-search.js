@@ -69,6 +69,9 @@
         return;
       }
       if (dataset.startsWith('dem_')) return await downloadDem(dataset, selection, version);
+      if (dataset === 'umbra' || dataset === 'iceye') {
+        return await window.Umbra.search(selection);
+      }
       const body = {...copy(opticalSceneBody('vector', null, null, null, null)), ...selection, dataset};
       if (dataset === 's5p') {
         return await window.S5P.search({
@@ -79,6 +82,7 @@
         const request = {...selection, dataset, start_date:body.start_date, end_date:body.end_date, polarization:'vvvh'};
         if (dataset === 'sentinel2' || dataset === 's1gee') request.platform = window.MatchedFrame?.platform() ?? body.platform ?? null;
         if (dataset === 'sentinel2') {
+          if (body.s2_level !== undefined) request.s2_level = body.s2_level;
           if (body.s2_band_preset !== undefined) request.s2_band_preset = body.s2_band_preset;
           if (body.s2_auxiliary_bands !== undefined) request.s2_auxiliary_bands = copy(body.s2_auxiliary_bands);
         }

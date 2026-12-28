@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 
 from app import imagery, main, s1_mosaic
 from app.geo import Bbox
@@ -132,6 +132,70 @@ class PlatformTests(unittest.TestCase):
                     s1_mosaic.prepare_s1(scene, 'roi', 'start', 'end', 'vvvh', platform='C')
                 coverage.assert_not_called()
 
+    def test_cdse_and_aws_platform_filters_apply_exact_satellite(self):
+        from app import aws_stac, cdse, inventory_sources
+        from app.platforms import aws_platform_value, cdse_platform_filter, validate_platform
+
+        for dataset, codes in [('s1', 'ABCD'), ('s1slc', 'ABCD'), ('s1ocn', 'ABCD'), ('s1raw', 'ABCD'),
+                               ('s2', 'ABC'), ('s2aws', 'ABC'), ('s3', 'AB')]:
+            for code in codes:
+                self.assertEqual(validate_platform(dataset, code), code)
+        with self.assertRaises(ValueError):
+            validate_platform('s3', 'C')
+        self.assertEqual(cdse_platform_filter('s1', 'C'), " and startswith(Name,'S1C_')")
+        self.assertEqual(cdse_platform_filter('s1ocn', 'D'), " and startswith(Name,'S1D_')")
+        self.assertEqual(cdse_platform_filter('s2', 'B'), " and startswith(Name,'S2B_')")
+        self.assertEqual(cdse_platform_filter('s3', 'A'), " and startswith(Name,'S3A_')")
+        self.assertEqual(cdse_platform_filter('s1', None), '')
+        self.assertEqual(aws_platform_value('C'), 'sentinel-2c')
+        self.assertIsNone(aws_platform_value(None))
+
+        with patch.object(cdse, '_ensure_env'), patch.object(cdse, '_fetch_products', return_value=[]) as fetch:
+            cdse.search_s1(105, 12, '2026-01-01', '2026-01-02', platform='C')
+            self.assertIn("startswith(Name,'S1C_')", fetch.call_args.args[0]['$filter'])
+            cdse.search_s1_slc(105, 12, '2026-01-01', '2026-01-02', platform='D')
+            self.assertIn("startswith(Name,'S1D_')", fetch.call_args.args[0]['$filter'])
+            cdse.search_s1_ocn(105, 12, '2026-01-01', '2026-01-02', platform='D')
+            ocn_filt = fetch.call_args.args[0]['$filter']
+            self.assertIn("contains(Name,'_OCN__2')", ocn_filt)
+            self.assertIn("startswith(Name,'S1D_')", ocn_filt)
+            cdse.search_s1_raw(105, 12, '2026-01-01', '2026-01-02', platform='A')
+            self.assertIn("startswith(Name,'S1A_')", fetch.call_args.args[0]['$filter'])
+            cdse.search_s2(105, 12, '2026-01-01', '2026-01-02', platform='B', s2_level='l1c')
+            s2_filt = fetch.call_args.args[0]['$filter']
+            self.assertIn("contains(Name,'MSIL1C')", s2_filt)
+            self.assertIn("startswith(Name,'S2B_')", s2_filt)
+            cdse.search_s2_area((105, 12, 106, 13), '2026-01-01', '2026-01-02', s2_level='l1c')
+            self.assertIn("contains(Name,'MSIL1C')", fetch.call_args.args[0]['$filter'])
+            cdse.search_s3(105, 12, '2026-01-01', '2026-01-02', platform='A')
+            self.assertIn("startswith(Name,'S3A_')", fetch.call_args.args[0]['$filter'])
+
+        with patch.object(aws_stac, '_ensure_cas'), patch.object(aws_stac, '_search_stac', return_value=[]) as stac:
+            aws_stac.search_s2_l2a(105, 12, '2026-01-01', '2026-01-02', platform='C', s2_level='l1c')
+            self.assertEqual(stac.call_args.args[0]['collections'], ['sentinel-2-l1c'])
+            self.assertEqual(stac.call_args.args[0]['query']['platform'], {'eq': 'sentinel-2c'})
+            aws_stac.search_s2_l2a_bbox((105, 12, 106, 13), '2026-01-01', '2026-01-02', platform='A', s2_level='l1c')
+            self.assertEqual(stac.call_args.args[0]['collections'], ['sentinel-2-l1c'])
+            self.assertEqual(stac.call_args.args[0]['query']['platform'], {'eq': 'sentinel-2a'})
+
+        with patch.object(aws_stac, '_ensure_cas'), patch('requests.get', return_value=MagicMock(status_code=200, json=lambda: {'id': 'S2B_48QWJ_20261218_0_L1C', 'properties': {}, 'assets': {}})) as get_item_req:
+            aws_stac.get_item('S2B_48QWJ_20261218_0_L1C')
+            self.assertIn('/collections/sentinel-2-l1c/items/S2B_48QWJ_20261218_0_L1C', get_item_req.call_args.args[0])
+
+        roi = {'type': 'Polygon', 'coordinates': [[[105, 12], [105.1, 12], [105.1, 12.1], [105, 12.1], [105, 12]]]}
+        mock_cdse_resp = MagicMock(json=lambda: {'value': []})
+        with patch.object(cdse, '_ensure_env'), patch.object(inventory_sources.requests, 'get', return_value=mock_cdse_resp) as get_req:
+            inventory_sources._cdse('s1ocn', roi, '2026-01-01', '2026-01-02', 'OL_2_LFR', platform='C')
+            self.assertIn("contains(Name,'_OCN__2')", get_req.call_args.kwargs['params']['$filter'])
+            self.assertIn("startswith(Name,'S1C_')", get_req.call_args.kwargs['params']['$filter'])
+            inventory_sources._cdse('s2', roi, '2026-01-01', '2026-01-02', 'OL_2_LFR', s2_level='l1c')
+            self.assertIn("contains(Name,'MSIL1C')", get_req.call_args.kwargs['params']['$filter'])
+        mock_aws_resp = MagicMock(json=lambda: {'features': [], 'links': []})
+        with patch.object(aws_stac, '_load_extra_cas'), patch.object(inventory_sources.requests, 'post', return_value=mock_aws_resp) as post_req:
+            inventory_sources._aws(roi, '2026-01-01', '2026-01-02', platform='B', s2_level='l1c')
+            self.assertEqual(post_req.call_args.kwargs['json']['collections'], ['sentinel-2-l1c'])
+            self.assertEqual(post_req.call_args.kwargs['json']['query']['platform'], {'eq': 'sentinel-2b'})
+
 
 class PlatformAPITests(unittest.TestCase):
     def body(self, **changes):
@@ -139,7 +203,7 @@ class PlatformAPITests(unittest.TestCase):
                     width_m=200, height_m=100, start_date='2026-01-01', end_date='2026-01-31', **changes)
 
     def test_invalid_post_and_get_rejected_before_earth_engine(self):
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee') as ensure, \
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee') as ensure, \
                 patch.object(main, '_resolve_selection', return_value=('roi', Bbox(106, 10, 107, 11), None)), \
                 patch.object(main, 'best_s1_scene', return_value=None):
             for platform in ('', 'ALL', 'E'):
@@ -152,7 +216,7 @@ class PlatformAPITests(unittest.TestCase):
 
     def test_scene_response_and_download_url_preserve_platform(self):
         scene = imagery.SceneInfo('s1gee', imagery.S1_COLLECTION, 'primary', '2026-01-20', -1, MagicMock())
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee'), \
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee'), \
                 patch.object(main, '_resolve_selection', return_value=(MagicMock(), Bbox(106, 10, 107, 11), None)), \
                 patch.object(main, 'preview_rgb', return_value=None), \
                 patch.object(main, 'best_s1_scene', return_value=scene) as s1, \
@@ -183,7 +247,7 @@ class PlatformAPITests(unittest.TestCase):
             self.assertEqual(s2.call_args.kwargs['platform'], 'C')
 
     def test_empty_selected_platform_response_names_the_requested_satellite(self):
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee'), \
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee'), \
                 patch.object(main, '_resolve_selection', return_value=('roi', Bbox(106, 10, 107, 11), None)), \
                 patch.object(main, 'best_s1_scene', return_value=None) as s1, \
                 patch.object(main, 'best_scene', return_value=None) as s2:
@@ -199,7 +263,7 @@ class PlatformAPITests(unittest.TestCase):
         region.id, region.name, region.geometry = '79', 'Test', {'type': 'Polygon', 'coordinates': []}
         scene = imagery.SceneInfo('sentinel2', imagery.S2_COLLECTION, 'primary', '2026-01-20', 0, MagicMock())
         body = dict(selection_mode='province', province_id='79', start_date='2026-01-01', end_date='2026-01-31', platform='C')
-        with tempfile.TemporaryDirectory() as tmp, TestClient(main.app) as client, \
+        with tempfile.TemporaryDirectory() as tmp, local_client(main.app) as client, \
                 patch.object(main, '_DOWNLOADS_DIR', Path(tmp)), patch.object(main, '_ensure_ee'), \
                 patch.object(main, '_resolve_selection', return_value=('roi', Bbox(106, 10, 107, 11), region)), \
                 patch.object(main, 'preview_rgb', return_value=None), \

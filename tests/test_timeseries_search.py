@@ -7,7 +7,7 @@ from unittest import mock
 
 import ee
 from ee.apitestcase import ApiTestCase
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 from google.auth.exceptions import RefreshError
 
 from app import imagery, main
@@ -149,7 +149,7 @@ class SearchFailureTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.store = TimeSeriesStore(Path(self.temp.name))
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
         self.body = dict(dataset='sentinel2', lon=105, lat=20,
                          start_date='2024-02-29', end_date='2024-02-29')
         for patch in (mock.patch.object(main, '_ensure_ee'),

@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 from app import main, s1_mosaic
 from app.geo import Bbox
 from app.imagery import SceneInfo
@@ -143,7 +143,7 @@ class MosaicAPITests(unittest.TestCase):
         exact = {'type': 'Polygon', 'coordinates': [[[106, 10], [107, 10], [107, 11], [106, 10]]]}
         province = main.Province('test', 'Test', exact, Bbox(106, 10, 107, 11))
         choice = replace(scene(), scene_count=1, scenes=({'scene_id': 'primary'},))
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee'), \
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee'), \
              patch.object(main, '_resolve_selection', return_value=('exact-roi', province.bbox, province)), \
              patch.object(s1_mosaic, 'province_search_roi', return_value='search-roi', create=True), \
              patch.object(s1_mosaic, 'list_s1_results', return_value=[('ASCENDING', choice)]) as search, \
@@ -162,11 +162,23 @@ class MosaicAPITests(unittest.TestCase):
         choices = [replace(scene(), scene_id=value, scene_count=1,
                            scenes=({'scene_id': value, 'footprint': footprint},))
                    for value in ('first', 'second')]
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee'), \
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee'), \
              patch.object(main, '_resolve_selection', return_value=(MagicMock(), Bbox(106, 10, 107, 11), None)), \
-             patch.object(s1_mosaic, 'list_s1_results', return_value=[('ASCENDING', choice) for choice in choices]):
+             patch.object(s1_mosaic, 'list_s1_results', return_value=[('ASCENDING', choice) for choice in choices]), \
+             patch.object(main.imagery, 'render_catalog_map_preview', return_value=b'overlay') as render:
             response = client.post('/api/s1gee/scene', json=dict(lon=107, lat=11,
                                    start_date='2026-05-01', end_date='2026-05-31', list_scenes=True))
+            second = response.json()['results'][1]['map_preview']
+            self.assertEqual(second['bands'], ['VV', 'VH'])
+            self.assertEqual(client.get(second['url'], params={'band':'VH'}).content, b'overlay')
+            self.assertEqual(client.get(second['url'], params={'band':'HH'}).status_code, 422)
+            self.assertEqual(render.call_args.args[:3],
+                             (f'{main.imagery.S1_COLLECTION}/second', response.json()['roi_geometry'], second['bounds']))
+            self.assertEqual(render.call_args.kwargs, {'dataset':'s1gee', 'polarization':'vvvh', 'band':'VH'})
+            self.assertEqual(client.get(second['url'] + '?extent=scene&band=VH').content, b'overlay')
+            self.assertEqual(render.call_args.args, (f'{main.imagery.S1_COLLECTION}/second',
+                                                     footprint, second['scene_bounds']))
+            self.assertEqual(render.call_args.kwargs['band'], 'VH')
         self.assertEqual(response.status_code, 200, response.text)
         items = response.json()['results']
         self.assertEqual([item['scene_id'] for item in items], ['first', 'second'])
@@ -186,7 +198,7 @@ class MosaicAPITests(unittest.TestCase):
         from dataclasses import replace
         up = replace(scene(), scene_id='up', coverage_pct=99.9, scenes=({'scene_id': 'up'}, {'scene_id': 'fill'}))
         down = replace(scene(), scene_id='down', coverage_pct=76, scenes=({'scene_id': 'down'},))
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee'), \
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee'), \
              patch.object(main, '_resolve_selection', return_value=(MagicMock(), Bbox(106, 10, 107, 11), None)), \
              patch.object(main, 'best_s1_scene', return_value=up), \
              patch.object(s1_mosaic, 'search_s1_by_orbit', return_value={'ASCENDING': up, 'DESCENDING': down}), \
@@ -201,6 +213,7 @@ class MosaicAPITests(unittest.TestCase):
             self.assertEqual(query['scene_ids'], expected)
             self.assertEqual(query['orbit_pass'], [item['orbit_pass']])
         self.assertNotIn('full_scene_download_url', results[0])
+        self.assertNotIn('map_preview', results[0])
         self.assertIn('full_scene_download_url', results[1])
 
     def test_full_scene_download_uses_exact_native_grid_and_selected_polarization(self):
@@ -251,7 +264,7 @@ class MosaicAPITests(unittest.TestCase):
              patch.object(imagery, '_DownloadURL', side_effect=fixture_url), \
              patch.object(imagery, '_fetch_with_retry', side_effect=fetch) as fetch_tile, \
              patch.object(imagery.ee.data, 'exportImage', side_effect=AssertionError('No batch export expected')):
-            client = TestClient(main.app)
+            client = local_client(main.app)
             params = dict(extent='scene', start_date='2026-05-01', end_date='2026-05-31',
                           scene_ids='primary', polarization='hh', orbit_pass='DESCENDING', platform='A')
             response = client.get('/api/s1gee/download', params=params)
@@ -292,7 +305,7 @@ class MosaicAPITests(unittest.TestCase):
                          scene_count=2, coverage_pct=92,
                          scenes=({'scene_id': 'primary', 'date': '2026-05-20'},
                                  {'scene_id': 'fill', 'date': '2026-05-19'}))
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee'), patch.object(main, '_resolve_selection', return_value=(MagicMock(), Bbox(106, 10, 107, 11), None)), patch.object(main, 'best_s1_scene', return_value=scene()), patch.object(main, 'preview_rgb', return_value=None), patch.object(s1_mosaic, 'prepare_s1', return_value=result) as prepare:
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee'), patch.object(main, '_resolve_selection', return_value=(MagicMock(), Bbox(106, 10, 107, 11), None)), patch.object(main, 'best_s1_scene', return_value=scene()), patch.object(main, 'preview_rgb', return_value=None), patch.object(s1_mosaic, 'prepare_s1', return_value=result) as prepare:
             for mode in ('point', 'rectangle'):
                 body = dict(start_date='2026-05-01', end_date='2026-05-31', merge_scenes=True, selection_mode=mode)
                 body.update(dict(lon=107, lat=11) if mode == 'point' else dict(center_lon=107, center_lat=11, width_m=2000, height_m=1000))
@@ -309,7 +322,7 @@ class MosaicAPITests(unittest.TestCase):
     def test_administrative_modes_pass_merge_and_preserve_region_links(self):
         from dataclasses import replace
         result = replace(scene(), coverage_pct=88, scene_count=1)
-        with TestClient(main.app) as client, patch.object(main, '_ensure_ee'), patch.object(main, 'best_s1_scene_for_roi', return_value=scene()), patch.object(main, 'preview_rgb', return_value=None), patch.object(s1_mosaic, 'prepare_s1', return_value=result) as prepare:
+        with local_client(main.app) as client, patch.object(main, '_ensure_ee'), patch.object(main, 'best_s1_scene_for_roi', return_value=scene()), patch.object(main, 'preview_rgb', return_value=None), patch.object(s1_mosaic, 'prepare_s1', return_value=result) as prepare:
             for mode in ('province', 'commune'):
                 region = MagicMock(spec=main.Commune if mode == 'commune' else main.Province)
                 region.id = '79'; region.name = 'Test'; region.province_name = 'Test'

@@ -24,7 +24,14 @@ test('reference draft keeps exact polygon and grid independently from manual ROI
 test('dataset platform values are retained separately and ALL is null', () => {
   const s=state(); assert.ok(s, 'selection state controller is available');
   s.setPlatform('s1gee','D'); s.setPlatform('sentinel2','C');
+  s.setPlatform('s1','C'); s.setPlatform('s1slc','A'); s.setPlatform('s1raw','D');
+  s.setPlatform('s2','B'); s.setPlatform('s2aws','A'); s.setPlatform('s3','B');
   assert.equal(s.getPlatform('s1gee'),'D'); assert.equal(s.getPlatform('sentinel2'),'C');
+  assert.equal(s.getPlatform('s1'),'C'); assert.equal(s.getPlatform('s1slc'),'A');
+  assert.equal(s.getPlatform('s1raw'),'D'); assert.equal(s.getPlatform('s2'),'B');
+  assert.equal(s.getPlatform('s2aws'),'A'); assert.equal(s.getPlatform('s3'),'B');
   assert.throws(() => s.setPlatform('sentinel2','D'));
+  assert.throws(() => s.setPlatform('s2','D'));
+  assert.throws(() => s.setPlatform('s3','C'));
   s.setPlatform('sentinel2',null); assert.equal(s.getPlatform('sentinel2'),null);
 });

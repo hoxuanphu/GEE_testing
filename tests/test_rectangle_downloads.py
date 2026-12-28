@@ -8,7 +8,7 @@ import numpy as np
 import rasterio
 from affine import Affine
 from rasterio.transform import from_origin
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 
 from app import main, timeseries as ts, aws_stac
 from app.geo import RectangleROI
@@ -24,7 +24,7 @@ class TestRectangleDownloads(RasterCase):
 
     def test_download_models_reject_bad_rectangles_before_auth_or_network(self):
         with mock.patch.object(main, 'aws_get_item') as get, \
-                mock.patch.object(main, '_ensure_cdse_creds') as auth, TestClient(main.app) as client:
+                mock.patch.object(main, '_ensure_cdse_creds') as auth, local_client(main.app) as client:
             for route in ('/api/s2/aws/download', '/api/s2/bands'):
                 for changes in ({'width_m': 0}, {'height_m': None}, {'lon': 107},
                                 {'radius_m': 1}, {'province_id': 'test'}, {'rotation_deg': 361}):
@@ -79,6 +79,26 @@ class TestRectangleDownloads(RasterCase):
                 self.assertEqual(dst.descriptions, ('B02', 'SCL'))
             self.assertFalse(list(self.root.glob('_nodes_*')))
 
+    def test_cdse_nearby_unrotated_points_get_distinct_names(self):
+        info = {'safe': 'S2_T48PXS_20260101T000000.SAFE', 'resolutions': {
+            'R10m': [{'name': 'native_B02_10m.jp2'}]}}
+
+        def download(product, resolution, name, destination):
+            with rasterio.open(destination, 'w', driver='GTiff', width=100, height=100, count=1,
+                               dtype='uint16', crs='EPSG:4326',
+                               transform=from_origin(106.95, 10.05, 0.001, 0.001)) as dst:
+                dst.write(np.full((100, 100), 1500, dtype='uint16'), 1)
+
+        with mock.patch.object(main, '_DOWNLOADS_DIR', self.root), \
+                mock.patch.object(main, '_ensure_cdse_creds'), \
+                mock.patch.object(main, 'list_s2_bands', return_value=info), \
+                mock.patch.object(main, 'download_s2_band_file', side_effect=download):
+            names = [main.s2_bands('product-123', action='download', bands='B02',
+                                   lon=lon, lat=10, radius_m=200).filename
+                     for lon in (107, 107.000004, 107)]
+        self.assertNotEqual(names[0], names[1])
+        self.assertEqual(names[0], names[2])
+
     def test_s1_rectangle_single_and_mosaic_use_requested_grid(self):
         files = [{'rel': 'measurement/s1-grd-vv-data.tiff', 'key': 'measurement', 'size': 1}]
         def mosaic(product, region, pols, meas, creds, transform, width, height, out, directory, **kwargs):
@@ -126,7 +146,7 @@ class TestRectangleDownloads(RasterCase):
                 mock.patch.object(main, '_ensure_ee'), \
                 mock.patch('ee.Geometry.Polygon', return_value='polygon') as polygon, \
                 mock.patch.object(main, 'list_timeseries_scenes', return_value=[]) as listing, \
-                TestClient(main.app) as client:
+                local_client(main.app) as client:
             response = client.post('/api/timeseries/search', json=body)
             self.assertEqual(response.status_code, 200, response.text)
             saved = response.json()['parameters']

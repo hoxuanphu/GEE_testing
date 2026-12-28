@@ -43,10 +43,10 @@ class ResourceTests(unittest.TestCase):
     def test_foreground_queue_timeout_is_an_explicit_http_error(self):
         from app import main
         from app.export_resources import RESOURCES,QueueTimeout
-        from fastapi.testclient import TestClient
+        from tests.local_client import local_client
         from unittest import mock
         with mock.patch.object(RESOURCES,'raster_admission',side_effect=QueueTimeout('queue_timeout')), \
-             TestClient(main.app,raise_server_exceptions=False) as client:
+             local_client(main.app,raise_server_exceptions=False) as client:
             response=client.get('/api/download/sentinel2',params=dict(lon=107,lat=10,
                 start_date='2023-01-18',end_date='2023-05-17'))
         self.assertEqual(response.status_code,503)

@@ -26,6 +26,7 @@ from rasterio.warp import calculate_default_transform, reproject, Resampling
 from .geo import Bbox, source_bbox
 from .raster_grid import warp_to_grid
 from .imagery import download_geotiff, load_timeseries_scene, merge_band_tiffs
+from .s2_products import is_l1c_asset, s2_level_options
 from .vector_mask import mask_raster_to_polygon
 
 TTL_SECONDS = 24 * 60 * 60
@@ -130,7 +131,7 @@ class TimeSeriesStore:
                        (search_id, json.dumps(parameters), json.dumps(scenes), now, now))
         return self.get_search(search_id)
 
-    def get_search(self, search_id: str, offset: int = 0, limit: int = 50) -> dict | None:
+    def get_search(self, search_id: str, offset: int = 0, limit: int = 50, *, sort_key=None) -> dict | None:
         if offset < 0 or limit < 1 or limit > 50:
             raise ValueError("offset must be nonnegative and limit must be 1–50")
         with self._lock, self._connect() as db:
@@ -139,8 +140,26 @@ class TimeSeriesStore:
                 return None
             db.execute("UPDATE searches SET activity=? WHERE id=?", (time.time(), search_id))
         scenes = json.loads(row["scenes"])
-        return {"search_id": search_id, "total": len(scenes), "scenes": scenes[offset:offset + limit],
-                "parameters": json.loads(row["parameters"]), "offset": offset, "limit": limit}
+        result = {"search_id": search_id, "total": len(scenes), "scenes": scenes[offset:offset + limit],
+                  "parameters": json.loads(row["parameters"]), "offset": offset, "limit": limit}
+        if sort_key is not None:
+            ordered = sorted(range(len(scenes)), key=lambda index: sort_key(scenes[index]))
+            indices = ordered[offset:offset + limit]
+            result["scenes"] = [scenes[index] for index in indices]
+            result["scene_indices"] = indices
+        return result
+
+    def get_search_scene(self, search_id: str, index: int) -> dict | None:
+        """Read just the selected scene from a frozen search."""
+        if not 0 <= index <= 2**31 - 1:
+            return None
+        with self._lock, self._connect() as db:
+            row = db.execute("SELECT json_extract(scenes, ?) FROM searches WHERE id=?",
+                             (f'$[{index}]', search_id)).fetchone()
+            if row is None or row[0] is None:
+                return None
+            db.execute("UPDATE searches SET activity=? WHERE id=?", (time.time(), search_id))
+        return json.loads(row[0])
 
     def _snapshot(self, search_id: str):
         with self._lock, self._connect() as db:
@@ -352,7 +371,8 @@ def _scene_filename(dataset: str, scene: dict) -> str:
     stamp = stamp.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     dataset = "".join(c for c in dataset if c.isascii() and (c.isalnum() or c == "_"))
     token = hashlib.sha256(scene["asset_id"].encode()).hexdigest()[:16]
-    return f"{dataset}_{stamp}_{token}.tif"
+    suffix = "_l1c" if is_l1c_asset(scene["asset_id"]) else ""
+    return f"{dataset}_{stamp}_{token}{suffix}.tif"
 
 
 class TimeSeriesService:
@@ -464,14 +484,15 @@ class TimeSeriesService:
                     for attempt in range(3):
                         try:
                             image = load_timeseries_scene(scene["asset_id"], parameters["dataset"],
-                                                          parameters.get("polarization", "vvvh"))
+                                                          parameters.get("polarization", "vvvh"),
+                                                          **s2_level_options(parameters.get("s2_level")))
                             envelope = Bbox(**parameters["bbox"])
                             if parameters.get("output_grid"):
                                 center_lat = (parameters['rectangle']['center_lat']
                                               if parameters.get('selection_mode') == 'rectangle'
                                               else parameters['lat'])
                                 envelope = source_bbox(envelope, parameters["scale_m"], center_lat)
-                            band_options = {key: parameters[key] for key in ('s2_auxiliary_bands', 's2_band_preset')
+                            band_options = {key: parameters[key] for key in ('s2_auxiliary_bands', 's2_band_preset', 's2_level')
                                             if parameters.get(key) is not None}
                             urls = download_geotiff(image, parameters["dataset"], envelope,
                                                     parameters["scale_m"], **clip_kwargs, **band_options)

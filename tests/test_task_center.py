@@ -1,9 +1,11 @@
 """Task history, cancellation and queue contracts using an isolated store."""
 import asyncio
+import json
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -312,6 +314,95 @@ class TaskCenterTests(unittest.TestCase):
                           transfer['bytes_total']), ('transfer', 'completed', 4, None))
         self.assertEqual(client.delete('/api/tasks/transfer/' + transfer['id']).status_code, 200)
         self.assertEqual(client.get('/api/tasks').json()['items'], [])
+
+    def test_task_page_aggregates_only_visible_batch_years(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app.task_center import register_task_center
+        from app.frame_store import FrameStore
+        from app.esri import EsriService
+
+        params = {**self.params, 'start_date': '2020-01-01', 'end_date': '2029-12-31'}
+        app = FastAPI()
+        frame = FrameStore(self.root / 'frame')
+        esri = EsriService(self.root / 'esri')
+        self.addCleanup(esri.shutdown)
+        register_task_center(app, self.store, self.store, frame, lambda: esri,
+                             lambda: None, lambda: self.batch, lambda: None)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        sql = []
+        connect = self.store._connect
+
+        @contextmanager
+        def traced():
+            with connect() as db:
+                db.set_trace_callback(sql.append)
+                yield db
+
+        for before, target in [(0, 1), (1, 10), (10, 30)]:
+            for _ in range(before, target):
+                batch = self.store.create_batch(params)
+                self.store.update(batch['batch_id'], status='completed')
+            with patch.object(self.store, '_connect', side_effect=traced):
+                sql.clear()
+                page = client.get('/api/tasks?limit=1&status=finished').json()
+                aggregates = [line for line in sql if 'GROUP BY' in line and 'ts_scenes' in line]
+            self.assertEqual(page['counts'], {'active': 0, 'finished': target})
+            self.assertEqual(page['total'], target)
+            self.assertEqual(page['items'][0]['id'], batch['batch_id'])
+            self.assertEqual(len(page['items'][0]['years']), 10)
+            self.assertEqual(len(aggregates), 1)
+
+    def test_mixed_history_omits_hidden_rows_and_checks_artifacts_on_the_page(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from app.download_models import TileReceipt
+        from app.download_store import SelectionStore
+        from app.esri import EsriService
+        from app.frame_store import FrameStore
+        from app.task_center import register_task_center
+
+        downloads = SelectionStore(self.root / 'downloads')
+        existing = downloads.root / 'existing.tif'
+        existing.write_bytes(b'data')
+        with downloads.connect() as db:
+            for index, path in enumerate((existing, downloads.root / 'removed.tif')):
+                key = f'artifact-{index}'
+                downloads._save_artifact(db, TileReceipt(key, str(path), 'checksum', 4, {}))
+                job = {'id': f's2-{index}', 'state': 'completed', 'artifact_key': key}
+                db.execute('INSERT INTO download_jobs VALUES (?, ?, ?, ?, ?, ?, ?)',
+                           (job['id'], key, 'completed', 0, index + 1, time.time() + 100, json.dumps(job)))
+        search = self.store.create_search(self.params, self.scenes)
+        queued = self.store.create_job(search['search_id'])
+        frame = FrameStore(self.root / 'frame')
+        esri = EsriService(self.root / 'esri')
+        self.addCleanup(esri.shutdown)
+        app = FastAPI()
+        register_task_center(app, self.store, self.store, frame, lambda: esri,
+                             lambda: downloads, lambda: self.batch, lambda: None)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        find = downloads.connect
+        statements = []
+
+        @contextmanager
+        def traced():
+            with find() as db:
+                db.set_trace_callback(statements.append)
+                yield db
+
+        with patch.object(downloads, 'connect', side_effect=traced):
+            page = client.get('/api/tasks?limit=3').json()
+        self.assertEqual(page['counts'], {'active': 1, 'finished': 2})
+        self.assertEqual([(item['id'], item['status']) for item in page['items']],
+                         [(queued['job_id'], 'queued'), ('s2-1', 'expired'), ('s2-0', 'completed')])
+        self.assertEqual(page['items'][2]['download_url'], '/api/download-jobs/s2-0/file')
+        queries = [statement for statement in statements if 'FROM artifacts a' in statement]
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(client.delete('/api/tasks/sentinel2/s2-1').status_code, 200)
+        page = client.get('/api/tasks?limit=1&offset=1&status=finished').json()
+        self.assertEqual((page['total'], page['items']), (1, []))
 
     def test_delete_files_requires_terminal_and_no_download_lease(self):
         from app.task_files import artifact_lease

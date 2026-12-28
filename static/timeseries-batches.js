@@ -169,8 +169,6 @@
   checkbox.disabled = true;
   const label = element('label');
   label.append(checkbox, element('span', ' Tải lần lượt theo năm (GeoTIFF)'));
-  const help = element('p', 'Khi bật, nhấn “Bắt đầu tải theo năm” để tìm và tải raster tuần tự từng năm. Mỗi năm có ZIP/CSV riêng; chưa tìm thì số ảnh chưa biết. Đóng tab không dừng tải trên máy chủ.');
-  help.className = 'timeseries-batch-help';
   const preview = element('p', '', 'timeSeriesBatchPreview');
   preview.className = 'timeseries-batch-help';
   function updatePreview() {
@@ -188,7 +186,7 @@
     }
     preview.textContent = ranges.join(' · ');
   }
-  controls.append(label, help, preview);
+  controls.append(label, preview);
   for (const id of ['start_date', 'end_date']) {
     const input = document.getElementById(id);
     if (input) input.addEventListener('change', updatePreview);

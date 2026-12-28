@@ -102,5 +102,6 @@ class ScenePipelineTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(image.read(1).tolist(), [[0, 1], [2, 3]])
                 with MemoryFile(responses[0].content) as raster, raster.open() as image:
                     self.assertEqual(image.tags()['SOURCE_ASSET'], 'A')
-                self.assertEqual(len(list(directory.glob('*.tif'))), 1)
+                self.assertFalse(list(directory.glob('*.tif')))
+                self.assertFalse(list((directory / '.scene-delivery').iterdir()))
                 self.assertFalse(list(directory.glob('*_bands_tmp')))

@@ -6,7 +6,7 @@ from unittest import mock
 
 import ee
 from ee.apitestcase import ApiTestCase
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 
 from app import imagery, main
 from app.geo import Bbox
@@ -198,7 +198,7 @@ class RawROIMosaicTests(unittest.TestCase):
         with mock.patch.object(main, "_ensure_ee"), \
              mock.patch.object(main, "_resolve_selection", return_value=("roi", Bbox(106, 9, 108, 11), None)), \
              mock.patch.object(main, "best_scene", return_value=scene), \
-             mock.patch.object(main, "preview_rgb", return_value="preview"), TestClient(main.app) as client:
+             mock.patch.object(main, "preview_rgb", return_value="preview"), local_client(main.app) as client:
             response = client.post("/api/scene", json=body)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["composite_method"], "raw")

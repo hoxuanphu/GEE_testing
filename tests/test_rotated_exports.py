@@ -185,7 +185,7 @@ class TestGEERotatedMerge(RasterCase):
             self.assertTrue(np.any(~values.mask))
             self.assertTrue(np.all(values.compressed() == 0))
 
-    def test_360_gee_download_does_not_warp_or_change_filename(self):
+    def test_gee_download_360_matches_unrotated_grid_and_roi_filename(self):
         _, bbox = point_roi(107, 10, 100, 0)
         scene = SimpleNamespace(ee_object=object(), scene_id="scene", date="2026-01-01")
         def merge(urls, destination, **options):
@@ -196,8 +196,11 @@ class TestGEERotatedMerge(RasterCase):
              mock.patch.object(main, "download_geotiff", return_value=[]), \
              mock.patch.object(main, "merge_band_tiffs", side_effect=merge), \
              mock.patch.object(main, "warp_to_grid") as warp:
-            response = main.download("sentinel2", "2026-01-01", "2026-01-02", lon=107, lat=10,
-                                     radius_m=100, rotation_deg=360)
+            unrotated = main.download("sentinel2", "2026-01-01", "2026-01-02", lon=107, lat=10,
+                                      radius_m=100, rotation_deg=0)
+            full_turn = main.download("sentinel2", "2026-01-01", "2026-01-02", lon=107, lat=10,
+                                      radius_m=100, rotation_deg=360)
         warp.assert_not_called()
-        self.assertEqual(response.filename, "sentinel2_scene_2026-01-01.tif")
-        self.assertRegex(Path(response.path).name, r"^[a-f0-9]{32}\.tif$")
+        self.assertEqual(full_turn.filename, unrotated.filename)
+        self.assertRegex(full_turn.filename, r"^sentinel2_scene_2026-01-01_pt107\.00000_10\.00000_r100_a0_[a-f0-9]{16}\.tif$")
+        self.assertRegex(Path(full_turn.path).name, r"^[a-f0-9]{32}\.tif$")

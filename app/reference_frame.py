@@ -50,7 +50,8 @@ def safe_tags(tags: dict) -> dict:
                 continue
             elif key == 'PLATFORM' and value not in ('A', 'B', 'C', 'D'):
                 continue
-            elif key == 'SOURCE_COLLECTION' and value not in ('COPERNICUS/S1_GRD', 'COPERNICUS/S2_SR_HARMONIZED'):
+            elif key == 'SOURCE_COLLECTION' and value not in ('COPERNICUS/S1_GRD', 'COPERNICUS/S2_SR_HARMONIZED',
+                                                               'COPERNICUS/S2_HARMONIZED'):
                 continue
             elif key == 'SOURCE_SCENE' and not re.fullmatch(r'[A-Za-z0-9_\-]+', value):
                 continue

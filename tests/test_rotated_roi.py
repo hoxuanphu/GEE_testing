@@ -10,7 +10,7 @@ import uuid
 import numpy as np
 import rasterio
 from affine import Affine
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 from rasterio.transform import from_origin
 from rasterio.warp import transform
 
@@ -128,7 +128,7 @@ class TestRotatedGrid(RasterCase):
 class TestRotationAPI(RasterCase):
     def setUp(self):
         super().setUp()
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
         self.body = dict(lon=107, lat=10, radius_m=100, rotation_deg=30,
                          start_date="2026-01-01", end_date="2026-01-02")
 
@@ -258,7 +258,7 @@ class TestRotationAPI(RasterCase):
         self.assertEqual(warp.call_args.args[2]["width"], 20)
         self.assertEqual(warp.call_args.args[2]["height"], 10)
         self.assertEqual(warp.call_args.args[2], rectangle.output_grid(main.S2_SCALE))
-        self.assertIn("_rect107.00000_10.00000_w200_h100_a30.tif", response.headers["content-disposition"])
+        self.assertRegex(response.headers["content-disposition"], r"_rect107\.00000_10\.00000_w200_h100_a30_[0-9a-f]{16}\.tif")
 
     def test_s1_rectangle_download_uses_polygon_even_at_zero_degrees(self):
         for angle in (0, 30):
@@ -317,8 +317,36 @@ class TestRotationAPI(RasterCase):
             for _ in range(2):
                 response = self.client.get("/api/s2/aws/download", params=params)
                 self.assertEqual(response.status_code, 200, response.text)
-                self.assertIn("_a30.tif", response.headers["content-disposition"])
+                self.assertRegex(response.headers["content-disposition"], r"_a30_[0-9a-f]{16}\.tif")
         self.assertNotEqual(paths[0], paths[1])
+
+    def test_unrotated_point_download_names_for_the_same_scene(self):
+        scene = SimpleNamespace(ee_object=object(), scene_id='same_scene', date='2026-01-01')
+        bbox = point_roi(107, 10, 100)[1]
+        def merge(urls, destination, **kwargs):
+            shutil.copyfile(self.source(), destination)
+
+        with mock.patch.object(main, '_ensure_ee'), \
+             mock.patch.object(main, '_DOWNLOADS_DIR', self.root), \
+             mock.patch.object(main, '_resolve_selection', return_value=('roi', bbox, None)), \
+             mock.patch.object(main, 'best_scene', return_value=scene), \
+             mock.patch.object(main, 'best_s1_scene', return_value=scene), \
+             mock.patch.object(main, 'download_geotiff', return_value=[]), \
+             mock.patch.object(main, 'merge_band_tiffs', side_effect=merge), \
+             mock.patch.object(main, 'aws_get_item', return_value={'assets': {'B02': 'url'}}), \
+             mock.patch.object(main, 'aws_merge_all_bands', side_effect=lambda assets, out, bbox: merge([], out)) as aws:
+            for route in ('/api/download/sentinel2', '/api/s1gee/download', '/api/s2/aws/download'):
+                with self.subTest(route=route):
+                    names = []
+                    for lon in (107, 107.000004, 107):
+                        response = self.client.get(route, params=dict(
+                            product_id='same_scene', start_date='2026-01-01', end_date='2026-01-02',
+                            lon=lon, lat=10, radius_m=100))
+                        self.assertEqual(response.status_code, 200, response.text)
+                        names.append(response.headers['content-disposition'])
+                    self.assertNotEqual(names[0], names[1])
+                    self.assertEqual(names[0], names[2])
+        self.assertEqual(len({call.args[1] for call in aws.call_args_list}), 3)
 
     def test_rotated_catalogue_queries_envelope_and_returns_polygon(self):
         for source, method in (("aws", "aws_search_s2_l2a_bbox"), ("cdse", "search_s2_area")):

@@ -7,6 +7,15 @@ có thể đã thay đổi; không dùng chúng làm bằng chứng rằng phiê
 được nghiệm thu. Trước khi chạy kiểm thử, tham khảo README hiện tại và đặt
 `GEE_DOWNLOADS_DIR` vào thư mục tạm riêng.
 
+## Xuất ROI và thao tác danh sách ảnh ngày 2026-12-02
+
+- Thêm **Xuất ROI GeoJSON** trong **Vùng quan tâm**, xuất vùng hiện tại ở WGS84,
+  giữ góc xoay, lỗ và các phần rời; không phụ thuộc kết quả tìm ảnh.
+- Danh sách catalogue và nguồn ảnh mở thumbnail lớn với liên kết tải của chính
+  mục đang chọn. Sentinel-1 chuyển preview và nút tải đến ngay mục được chọn.
+- Ảnh đồng khung tự mở preview khi chọn cảnh, đưa kiểm tra và xác nhận tải ngay
+  dưới preview; giữ snapshot, thứ tự nguồn và bước xác nhận trước khi tạo job.
+
 ## Các mốc trong Git
 
 Các mốc dưới đây lấy từ lịch sử commit của repository; xem `git log` để biết
@@ -26,6 +35,19 @@ Những thay đổi trong working tree chưa commit không nằm trong bảng co
 README hiện tại được rút gọn trong phiên làm việc ngày 2026-11-21; các ghi chú
 lịch sử dưới đây được trích từ README tại commit `344c8fb`. Có thể xem nguyên
 văn bản đã commit bằng `git show 344c8fb:README.md`.
+
+## Umbra Open Data ngày 2026-11-28
+
+Thêm nguồn Umbra vào **Khám phá** để tìm cảnh giao ROI theo ngày UTC, xem
+footprint, xem trước và tải GEC GeoTIFF nguyên gốc kèm metadata. Ứng dụng lập
+chỉ mục SQLite từ danh sách object S3 và sidecar. **Tiến trình tải** theo dõi
+số byte và chặn Chrome tự tải lại một lượt đã hủy.
+
+Kiểm chứng trên Windows bằng Chrome với dữ liệu S3 thật trong các nhóm cảnh
+mẫu năm 2025 và 2026. Tệp mẫu 56.325.902 byte được tải đủ và mở được bằng
+Rasterio và QGIS 3.44.14 ở EPSG:4326. Thử hủy cảnh 525.465.602 byte sau khi
+đã truyền dữ liệu. Chrome báo lượt tải bị hủy và yêu cầu tự tải lại nhận
+HTTP 409. Xem [phương án và bằng chứng](docs/superpowers/plans/2026-11-28-umbra-open-data-integration.md).
 
 ## Ghi chú trích từ README trước đây
 

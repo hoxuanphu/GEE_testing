@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
+from tests.local_client import local_client
 
 from app import imagery, main
 from app.geo import Bbox
@@ -38,7 +39,7 @@ class TestS2Auxiliary(unittest.TestCase):
                 self.assertEqual(image.select.call_args_list, [mock.call([band]) for band in expected])
 
     def test_invalid_selections_rejected_before_network(self):
-        with TestClient(main.app) as client, mock.patch.object(main, '_ensure_ee') as auth:
+        with local_client(main.app) as client, mock.patch.object(main, '_ensure_ee') as auth:
             for route in ('/api/scene', '/api/timeseries/search', '/api/scene-catalog'):
                 for selected in (['B2'], ['unknown'], ['AOT', 'AOT']):
                     response = client.post(route, json={**self.body, 's2_auxiliary_bands': selected})
@@ -55,7 +56,7 @@ class TestS2Auxiliary(unittest.TestCase):
 
     def test_scene_link_and_download_retain_empty_or_partial_selection(self):
         scene = imagery.SceneInfo('sentinel2', 'fixture', 'exact', '2026-01-01', 0, 'image')
-        with tempfile.TemporaryDirectory() as temp, TestClient(main.app) as client, \
+        with tempfile.TemporaryDirectory() as temp, local_client(main.app) as client, \
              mock.patch.object(main, '_ensure_ee'), \
              mock.patch.object(main, '_resolve_selection', return_value=('roi', Bbox(107, 10, 107.01, 10.01), None)), \
              mock.patch.object(main, 'best_scene', return_value=scene), \
@@ -77,7 +78,7 @@ class TestS2Auxiliary(unittest.TestCase):
                     self.assertEqual(export.call_args.kwargs[key], value)
 
     def test_timeseries_snapshot_metadata_contains_only_selected_bands(self):
-        with tempfile.TemporaryDirectory() as temp, TestClient(main.app) as client, \
+        with tempfile.TemporaryDirectory() as temp, local_client(main.app) as client, \
              mock.patch.object(main, '_timeseries_store', TimeSeriesStore(Path(temp))), \
              mock.patch.object(main, '_ensure_ee'), \
              mock.patch.object(main, '_resolve_selection', return_value=('roi', Bbox(107, 10, 107.01, 10.01), None)), \

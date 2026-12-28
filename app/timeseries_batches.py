@@ -129,25 +129,42 @@ class BatchStore(TimeSeriesStore):
     def get_batch(self, batch_id, *, touch=True):
         self.directory(batch_id)
         with self._connect() as db:
-            row = db.execute('SELECT * FROM ts_batches WHERE id=?',(batch_id,)).fetchone()
-            if row is None:
-                return None
             if touch:
                 db.execute('UPDATE ts_batches SET activity=? WHERE id=?',(time.time(),batch_id))
-            years = []
-            for year in db.execute('SELECT * FROM ts_years WHERE batch_id=? ORDER BY year',(batch_id,)):
-                counts = dict(db.execute('SELECT status,COUNT(*) FROM ts_scenes WHERE batch_id=? AND year=? GROUP BY status',
-                                        (batch_id,year['year'])).fetchall())
-                item = {key:year[key] for key in ('year','start_date','end_date','status','total','error')}
-                item.update(succeeded=counts.get('succeeded',0), failed=counts.get('failed',0),
-                            processed=counts.get('succeeded',0)+counts.get('failed',0))
-                prefix = f'/api/timeseries/batches/{batch_id}/years/{year["year"]}'
-                directory = self.directory(batch_id, year['year'])
-                item['zip_url'] = prefix+'/download' if year['zip_ready'] and (directory / 'timeseries.zip').is_file() else None
-                item['csv_url'] = prefix+'/csv' if year['csv_ready'] and (directory / 'manifest.csv').is_file() else None
-                years.append(item)
-        return dict(batch_id=batch_id,status=row['status'],parameters=json.loads(row['parameters']),
-                    current_year=row['current_year'],error=row['error'],years=years)
+            else:
+                db.execute('BEGIN')
+            return self.read_batches(db, [batch_id]).get(batch_id)
+
+    def read_batches(self, db, batch_ids):
+        """Read the displayed batches in one transaction without touching their TTL."""
+        if not batch_ids:
+            return {}
+        keys = ','.join('?' for _ in batch_ids)
+        batches = {
+            row['id']: dict(batch_id=row['id'], status=row['status'],
+                            parameters=json.loads(row['parameters']), current_year=row['current_year'],
+                            error=row['error'], years=[])
+            for row in db.execute(f'SELECT * FROM ts_batches WHERE id IN ({keys})', batch_ids)
+        }
+        counts = {
+            (row['batch_id'], row['year'], row['status']): row['count']
+            for row in db.execute(
+                f"""SELECT batch_id, year, status, COUNT(*) AS count FROM ts_scenes
+                    WHERE batch_id IN ({keys}) AND status IN ('succeeded', 'failed')
+                    GROUP BY batch_id, year, status""", batch_ids)
+        }
+        for year in db.execute(f'SELECT * FROM ts_years WHERE batch_id IN ({keys}) ORDER BY year', batch_ids):
+            batch_id, number = year['batch_id'], year['year']
+            succeeded = counts.get((batch_id, number, 'succeeded'), 0)
+            failed = counts.get((batch_id, number, 'failed'), 0)
+            item = {key: year[key] for key in ('year', 'start_date', 'end_date', 'status', 'total', 'error')}
+            item.update(succeeded=succeeded, failed=failed, processed=succeeded + failed)
+            directory = self.directory(batch_id, number)
+            prefix = f'/api/timeseries/batches/{batch_id}/years/{number}'
+            item['zip_url'] = prefix + '/download' if year['zip_ready'] and (directory / 'timeseries.zip').is_file() else None
+            item['csv_url'] = prefix + '/csv' if year['csv_ready'] and (directory / 'manifest.csv').is_file() else None
+            batches[batch_id]['years'].append(item)
+        return batches
 
     def list_batches(self):
         with self._connect() as db:

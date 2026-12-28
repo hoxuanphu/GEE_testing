@@ -27,6 +27,59 @@ class TestSceneCatalog(unittest.TestCase):
         self.body = dict(dataset='s2aws', lon=106, lat=10, start_date='2026-01-01',
                          end_date='2026-01-31', cloud_min=20, cloud_max=50)
 
+    def test_cloud_sort_orders_the_whole_snapshot_and_keeps_scene_urls(self):
+        scenes = [dict(asset_id=f's2/{index}', cloud_pct=100 - index) for index in range(54)]
+        scenes.append(dict(asset_id='s2/unknown'))
+        snapshot = self.store.create_search(
+            {'source': 'gee', 'dataset': 'sentinel2', 'selection_mode': 'point'}, scenes)
+        root = f'/api/scene-catalog/{snapshot["search_id"]}'
+        first = self.client.get(f'{root}?sort=cloud&limit=2').json()
+        self.assertEqual([row['asset_id'] for row in first['scenes']], ['s2/53', 's2/52'])
+        self.assertEqual(first['scenes'][0]['thumbnail_url'], root + '/thumbnail/53')
+        self.assertEqual(first['scenes'][0]['download_url'], root + '/download/53')
+        last = self.client.get(f'{root}?sort=cloud&offset=53&limit=2').json()
+        self.assertEqual([row['asset_id'] for row in last['scenes']], ['s2/0', 's2/unknown'])
+        self.assertEqual(self.client.get(f'{root}?limit=1').json()['scenes'][0]['asset_id'], 's2/0')
+
+    def test_map_preview_is_positioned_from_the_frozen_roi_and_exact_scene(self):
+        rect = main.RectangleROI(center_lon=106, center_lat=10, width_m=4000,
+                                 height_m=2000, rotation_deg=30)
+        geometry, bbox = rect.model_geometry()
+        snapshot = self.store.create_search(
+            {'source': 'gee', 'dataset': 'sentinel2', 'selection_mode': 'rectangle',
+             'roi_geometry': geometry, 'bbox': vars(bbox)},
+            [{'asset_id': 's2/first'}, {'asset_id': 's2/second', 'footprint': {
+                'type': 'Polygon', 'coordinates': [[[105, 9], [107, 9], [107, 11], [105, 9]]]}}])
+        root = f'/api/scene-catalog/{snapshot["search_id"]}'
+        row = self.client.get(f'{root}?offset=1').json()['scenes'][0]
+        self.assertEqual(row['map_preview']['url'], root + '/map-preview/1')
+        self.assertEqual(row['map_preview']['bounds'], vars(bbox))
+        with patch.object(main, '_ensure_ee'), patch.object(main.imagery, 'render_catalog_map_preview',
+                create=True, return_value=b'png') as render:
+            response = self.client.get(row['map_preview']['url'])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['content-type'], 'image/png')
+        asset_id, region, bounds = render.call_args.args
+        self.assertEqual(asset_id, 's2/second')
+        self.assertEqual(region, json.loads(json.dumps(geometry)))
+        self.assertEqual(bounds, vars(bbox))
+        self.assertEqual(row['map_preview']['scene_bounds'], dict(west=105, south=9, east=107, north=11))
+        with patch.object(main, '_ensure_ee'), patch.object(main.imagery, 'render_catalog_map_preview',
+                return_value=b'full') as render:
+            self.assertEqual(self.client.get(row['map_preview']['url'] + '?extent=scene').content, b'full')
+            render.assert_called_once_with('s2/second', row['footprint'], row['map_preview']['scene_bounds'])
+        self.assertEqual(self.client.get(root + '/map-preview/0?extent=scene').status_code, 404)
+        self.assertEqual(self.client.get(root + '/map-preview/2').status_code, 404)
+
+    def test_map_preview_requires_l2a_and_exact_roi(self):
+        params = dict(source='gee', dataset='sentinel2', selection_mode='rectangle',
+                      bbox=dict(west=105, south=9, east=107, north=11))
+        for area in (params, {**params, 's2_level':'l1c', 'roi_geometry':FOOTPRINT}):
+            data = self.store.create_search(area, [{'asset_id':'s2/test'}])
+            root = f'/api/scene-catalog/{data["search_id"]}'
+            self.assertNotIn('map_preview', self.client.get(root).json()['scenes'][0])
+            self.assertEqual(self.client.get(root + '/map-preview/0').status_code, 404)
+
     def test_validation_rejects_invalid_ranges_before_network(self):
         with patch.object(main, 'aws_search_s2_l2a_bbox') as search:
             for values in ({'cloud_min': -1}, {'cloud_max': 101},
@@ -70,6 +123,35 @@ class TestSceneCatalog(unittest.TestCase):
         url = scene['download_url'] + '?extent=scene'
         self.assertEqual(self.client.get(url, follow_redirects=False).status_code, 409)
 
+    def test_exact_scene_roi_names_follow_the_saved_selection(self):
+        asset = 'COPERNICUS/S2_SR_HARMONIZED/EXACT'
+        rectangle = main.RectangleROI(center_lon=106, center_lat=10, width_m=200, height_m=100)
+        point = dict(selection_mode='point', lon=106, lat=10, radius_m=100, rotation_deg=0)
+        areas = [point, {**point, 'lon': 106.000004}, {
+            'selection_mode': 'rectangle', 'rectangle': rectangle.model_dump(),
+            'output_grid': rectangle.output_grid(main.S2_SCALE),
+        }, {'selection_mode': 'vector', 'vector_roi_id': 'saved-vector'},
+            {'selection_mode': 'vector', 'vector_roi_id': 'another-vector'}, point]
+        names = []
+        with patch.object(main, '_DOWNLOADS_DIR', Path(self.temp.name)), \
+             patch.object(main, '_ensure_ee'), \
+             patch.object(main, '_resolve_selection', return_value=('roi', rectangle.bbox, None)), \
+             patch('ee.Geometry'), patch('app.imagery.load_timeseries_scene'), \
+             patch.object(main, 'download_geotiff'), \
+             patch.object(main, 'merge_band_tiffs', side_effect=lambda urls, path, **kw: path.write_bytes(b'roi')), \
+             patch.object(main, 'warp_to_grid', side_effect=lambda raw, out, *args, **kw: out.write_bytes(raw.read_bytes())), \
+             patch('app.scene_catalog.mask_raster_to_polygon'):
+            for area in areas:
+                snapshot = self.store.create_search({
+                    'source': 'gee', 'dataset': 'sentinel2', 'province_id': None, 'commune_id': None,
+                    'bbox': vars(rectangle.bbox), 'roi_geometry': rectangle.geometry, **area,
+                }, [{'asset_id': asset}])
+                response = self.client.get(f'/api/scene-catalog/{snapshot["search_id"]}/download/0')
+                self.assertEqual(response.status_code, 200, response.text)
+                names.append(response.headers['content-disposition'])
+        self.assertEqual(len(set(names[:-1])), len(areas) - 1)
+        self.assertEqual(names[0], names[-1])
+
     def test_gee_sentinel2_province_uses_native_tiles_for_exact_scene(self):
         asset = 'COPERNICUS/S2_SR_HARMONIZED/EXACT'
         snapshot = self.store.create_search(
@@ -86,7 +168,7 @@ class TestSceneCatalog(unittest.TestCase):
             response = self.client.get(f'/api/scene-catalog/{snapshot["search_id"]}/download/0')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.content, b'province-fixture')
-        self.assertIn('sentinel2_EXACT_rgbnir.tif', response.headers['content-disposition'])
+        self.assertIn('sentinel2_EXACT_rgbnir_province_test.tif', response.headers['content-disposition'])
         self.assertEqual(native.call_args.args[0], asset)
         self.assertEqual(native.call_args.kwargs, {
             'province_geometry': FOOTPRINT, 'footprint': FOOTPRINT, 's2_band_preset': 'rgbnir',
@@ -232,12 +314,18 @@ class TestSceneCatalog(unittest.TestCase):
             self.assertEqual(listing.call_args.args[4], '2026-02-01')
             self.assertEqual(listing.call_args.kwargs['roi'], 'roi')
             self.assertTrue(listing.call_args.kwargs.get('include_footprint'))
+            output_paths = []
+            def write_tiff(urls, path, **kwargs):
+                output_paths.append(path)
+                path.write_bytes(b'fixture')
             with patch('app.imagery.load_timeseries_scene', return_value='exact-image') as load, \
                  patch.object(main, 'download_geotiff', return_value=[]) as urls, \
                  patch.object(main, '_DOWNLOADS_DIR', Path(self.temp.name)), \
-                 patch.object(main, 'merge_band_tiffs', side_effect=lambda urls, path, **kwargs: path.write_bytes(b'fixture')):
+                 patch.object(main, 'merge_band_tiffs', side_effect=write_tiff):
                 response = self.client.get(data['scenes'][0]['download_url'])
             self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.content, b'fixture')
+            self.assertFalse(output_paths[0].exists())
             load.assert_called_once_with(asset, 'sentinel2')
             self.assertEqual(urls.call_args.args[0], 'exact-image')
 

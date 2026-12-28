@@ -15,15 +15,18 @@ from typing import Literal
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import HTTPException
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 from pydantic import Field, model_validator
 from shapely.geometry import box, mapping, shape
 from shapely.prepared import prep
-from starlette.background import BackgroundTask
 
 from . import aws_stac, cdse, imagery, eodag_adapter, scene_thumbnails
+from .s2_products import is_l1c_asset, s2_level_options
 from .catalog_models import CatalogFailure, CatalogUnavailable
+from .geo import RectangleROI
+from .roi_filenames import point_tag, rectangle_tag
 from .export_resources import CURRENT_SCENE, QueueTimeout, TransferCancelled, scene_download_admission
+from .scene_delivery import run_scene_writer, scene_delivery
 from .full_scene_export import (
     FullSceneDiskSpaceError, SceneDoesNotCoverProvince, export_full_scene, export_s2_province,
 )
@@ -50,6 +53,52 @@ def _has_thumbnail(parameters, scene):
             and bool(scene.get('asset_id')))
 
 
+def _map_preview_bounds(params, scene):
+    if (params['source'] != 'gee' or params.get('dataset') != 'sentinel2'
+            or (params.get('s2_level') or 'l2a') != 'l2a' or not scene.get('asset_id')):
+        return None
+    if not params.get('roi_geometry') and not (
+            params.get('selection_mode') == 'point'
+            and all(params.get(key) is not None for key in ('lon', 'lat', 'radius_m'))):
+        return None
+    return scene_thumbnails.map_bounds(params.get('bbox'))
+
+
+def _quicklook_map_preview_source(params, scene):
+    if params.get('source') == 'cdse' and cdse.thumbnail_path(scene.get('id')):
+        return 'cdse', scene['id']
+    if params.get('source') == 'aws':
+        url = aws_stac.thumbnail_url(scene.get('browse_path'))
+        if url:
+            return 'aws', url
+    return None, None
+
+
+def _quicklook_map_preview(search_id, index, params, scene):
+    provider, _ = _quicklook_map_preview_source(params, scene)
+    if not provider:
+        return None
+    sb = scene_thumbnails.scene_bounds(scene.get('footprint'))
+    if not sb:
+        return None
+    has_roi = bool(params.get('roi_geometry') or (
+        params.get('selection_mode') == 'point'
+        and all(params.get(key) is not None for key in ('lon', 'lat', 'radius_m'))
+    ))
+    roi_bounds = scene_thumbnails.map_bounds(params.get('bbox')) if has_roi else None
+    return {
+        'url': f'/api/scene-catalog/{search_id}/map-preview/{index}',
+        'bounds': roi_bounds or sb,
+        'scene_bounds': sb,
+        'has_roi': roi_bounds is not None,
+    }
+
+
+def _cloud_order(scene):
+    value = scene.get('cloud_pct')
+    return value if isinstance(value, (int, float)) and math.isfinite(value) else math.inf
+
+
 def _province_thumbnail_region(parameters, scene):
     bbox = parameters.get('bbox')
     bounds = ([bbox[key] for key in ('west', 'south', 'east', 'north')] if bbox is not None
@@ -65,7 +114,7 @@ def _province_thumbnail_region(parameters, scene):
 
 def _aws_scene_id(scene):
     identifier = scene.get('id')
-    return isinstance(identifier, str) and re.fullmatch(r'S2[A-D]_\d{2}[A-Z]{3}_\d{8}_\d+_L2A', identifier)
+    return isinstance(identifier, str) and re.fullmatch(r'S2[A-D]_\d{2}[A-Z]{3}_\d{8}_\d+_L(?:2A|1C)', identifier)
 
 
 def register_scene_catalog(api):
@@ -101,13 +150,16 @@ def register_scene_catalog(api):
 
     store = main.TimeSeriesStore(main._DOWNLOADS_DIR / 'scene_catalog')
 
-    def page(search_id: str, offset: int = 0, limit: int = 50):
+    def page(search_id: str, offset: int = 0, limit: int = 50, sort: Literal['newest', 'cloud'] = 'newest'):
         if offset < 0 or not 1 <= limit <= 50:
             raise HTTPException(400, 'offset must be nonnegative and limit must be 1–50')
-        result = store.get_search(search_id, offset, limit)
+        result = store.get_search(search_id, offset, limit, sort_key=_cloud_order if sort == 'cloud' else None)
         if result is None:
             raise HTTPException(404, 'Search not found')
-        for index, scene in enumerate(result['scenes'], start=offset):
+        result['sort'] = sort
+        indices = result.pop('scene_indices', range(offset, offset + len(result['scenes'])))
+        for index, scene in zip(indices, result['scenes']):
+            scene['snapshot_index'] = index
             params = result['parameters']
             if params['source'] == 'eodag':
                 scene.pop('download_url', None)
@@ -119,12 +171,22 @@ def register_scene_catalog(api):
                 if _has_thumbnail(params, scene):
                     scene['thumbnail_url'] = f'/api/scene-catalog/{search_id}/thumbnail/{index}'
                     scene['full_scene_download_url'] = scene['download_url'] + '?extent=scene'
+                    if bounds := _map_preview_bounds(params, scene):
+                        scene['map_preview'] = {
+                            'url': f'/api/scene-catalog/{search_id}/map-preview/{index}', 'bounds': bounds,
+                            'scene_bounds': scene_thumbnails.scene_bounds(scene.get('footprint')),
+                        }
                 elif params['source'] == 'cdse' and (url := cdse.thumbnail_path(scene.get('id'))):
                     scene['thumbnail_url'] = url
+                    if preview := _quicklook_map_preview(search_id, index, params, scene):
+                        scene['map_preview'] = preview
                 elif params['source'] == 'aws':
+                    preview = _quicklook_map_preview(search_id, index, params, scene)
                     public_url = aws_stac.thumbnail_url(scene.pop('browse_path', None))
                     if public_url:
                         scene['thumbnail_url'] = public_url
+                        if preview:
+                            scene['map_preview'] = preview
                     elif _aws_scene_id(scene):
                         scene['thumbnail_url'] = f'/api/scene-catalog/{search_id}/thumbnail/{index}'
         return result
@@ -132,6 +194,8 @@ def register_scene_catalog(api):
     def search(body):
         started, request_id = time.monotonic(), uuid.uuid4().hex[:12]
         params = body.model_dump()
+        if body.s2_level is None:
+            params.pop('s2_level')
         if body.source != 'eodag':
             params.pop('provider', None)
             params.pop('eodag_collection', None)
@@ -192,7 +256,7 @@ def register_scene_catalog(api):
                 query_roi = main.bbox_to_ee_geom(bbox) if s2_province else roi
                 scenes = main.list_timeseries_scenes(body.dataset, body.lon or 0, body.lat or 0,
                     body.start_date, end, roi=query_roi, cloud_min=body.cloud_min, cloud_max=body.cloud_max,
-                    platform=body.platform, include_footprint=True)
+                    platform=body.platform, include_footprint=True, **s2_level_options(body.s2_level))
                 params['source'] = 'gee'
                 truncated = False
             elif body.source == 'eodag':
@@ -209,7 +273,8 @@ def register_scene_catalog(api):
                 cap = 4000 if source == 'aws' else 500
                 fn = main.aws_search_s2_l2a_bbox if source == 'aws' else main.search_s2_area
                 scenes = fn(bounds, body.start_date, body.end_date, max_results=cap,
-                    cloud_min=body.cloud_min, cloud_max=body.cloud_max)
+                    cloud_min=body.cloud_min, cloud_max=body.cloud_max, platform=body.platform,
+                    **s2_level_options(body.s2_level))
                 params['source'] = source
                 truncated = len(scenes) >= cap
             stage = 'validation'
@@ -287,7 +352,7 @@ def register_scene_catalog(api):
     def serve_thumbnail(search_id, index):
         params, scene = snapshot_scene(search_id, index)
         if params['source'] == 'aws' and _aws_scene_id(scene):
-            row = aws_stac.get_item(scene['id'], timeout=8)
+            row = aws_stac.get_item(scene['id'], timeout=8, **s2_level_options(params.get('s2_level')))
             if row and row.get('id') == scene['id'] and row.get('thumbnail_url'):
                 return RedirectResponse(row['thumbnail_url'])
             raise HTTPException(404, 'Thumbnail unavailable for this scene')
@@ -314,40 +379,85 @@ def register_scene_catalog(api):
     async def thumbnail(search_id: str, index: int):
         return await scene_thumbnails.load(serve_thumbnail, search_id, index)
 
-    def scene_output(scene_export, filename, *, temporary=False):
-        result = main._DOWNLOADS_DIR / f'{uuid.uuid4().hex}.tif'
-        if scene_export is not None:
-            scene_export.check()
-            scene_export.result = result
-            scene_export.temporary_result = temporary
-            scene_export.update(filename=filename)
-        return result
+    @lru_cache(maxsize=24)
+    def map_preview_bytes(asset_id, region_json, bounds):
+        return imagery.render_catalog_map_preview(asset_id, json.loads(region_json), dict(bounds))
 
-    def download(search_id: str, index: int, extent: Literal['roi', 'scene'] = 'roi'):
+    def serve_map_preview(search_id, index, extent):
+        params, scene = snapshot_scene(search_id, index)
+        provider, key = _quicklook_map_preview_source(params, scene)
+        if provider:
+            footprint = scene.get('footprint')
+            sb = scene_thumbnails.scene_bounds(footprint)
+            if not sb:
+                raise HTTPException(404, 'Scene footprint unavailable')
+            region = params.get('roi_geometry')
+            roi_bounds = scene_thumbnails.map_bounds(params.get('bbox'))
+            if region is None and params.get('selection_mode') == 'point' and all(
+                params.get(k) is not None for k in ('lon', 'lat', 'radius_m')
+            ):
+                region, envelope = main.point_roi(
+                    params['lon'], params['lat'], params['radius_m'], params.get('rotation_deg', 0)
+                )
+                roi_bounds = roi_bounds or scene_thumbnails.map_bounds(vars(envelope))
+            if extent == 'scene' or region is None or roi_bounds is None:
+                clip_geom, target_bounds = footprint, sb
+            else:
+                clip_geom, target_bounds = region, roi_bounds
+            try:
+                raw = cdse._quicklook_bytes(key) if provider == 'cdse' else aws_stac.fetch_thumbnail_bytes(key)
+                content = scene_thumbnails.render_quicklook_map_preview(raw, footprint, clip_geom, target_bounds)
+            except LookupError:
+                raise HTTPException(404, 'Nguồn này chưa có ảnh xem trước trên bản đồ.') from None
+            except Exception:
+                raise HTTPException(502, 'Không tải được ảnh xem trước trên bản đồ.') from None
+            return scene_thumbnails.response(content)
+        bounds = _map_preview_bounds(params, scene)
+        if bounds is None:
+            raise HTTPException(404, 'Nguồn này chưa có ảnh xem trước định vị.')
+        region = params.get('roi_geometry')
+        if extent == 'scene':
+            region = scene.get('footprint')
+            bounds = scene_thumbnails.scene_bounds(region)
+            if not bounds:
+                raise HTTPException(404, 'Scene footprint unavailable')
+        try:
+            if region is None and params['selection_mode'] == 'point':
+                region, _ = main.point_roi(params['lon'], params['lat'], params['radius_m'], params.get('rotation_deg', 0))
+            main._ensure_ee()
+            content = map_preview_bytes(scene['asset_id'], json.dumps(region, separators=(',', ':')), tuple(bounds.items()))
+        except Exception:
+            raise HTTPException(502, 'Không tải được ảnh xem trước trên bản đồ.') from None
+        return scene_thumbnails.response(content)
+
+    async def map_preview(search_id: str, index: int, extent: Literal['roi', 'scene'] = 'roi'):
+        return await scene_thumbnails.load(serve_map_preview, search_id, index, extent)
+
+    def write_download(search_id, index, extent):
         params, scene = snapshot_scene(search_id, index)
         scene_export = CURRENT_SCENE.get()
-        suffix = '_rgbnir' if params.get('s2_band_preset') == 'rgbnir' else ''
+        suffix = '_l1c' if is_l1c_asset(scene.get('asset_id') or '') else ''
+        if params.get('s2_band_preset') == 'rgbnir':
+            suffix += '_rgbnir'
         if extent == 'scene':
             if not _has_thumbnail(params, scene):
                 raise HTTPException(409, 'Chế độ nguyên cảnh chỉ hỗ trợ Sentinel-2 và Landsat GEE.')
             filename = f'{params["dataset"]}_{Path(scene["asset_id"]).name}{suffix}_full_scene.tif'
-            out = scene_output(scene_export, filename, temporary=True)
             main._ensure_ee()
             band_options = {key: params[key] for key in ('s2_auxiliary_bands', 's2_band_preset')
                             if params.get(key) is not None}
             try:
-                export_full_scene(scene['asset_id'], params['dataset'], out, **band_options)
+                with scene_delivery(main._DOWNLOADS_DIR, filename, scene_export) as (out, response):
+                    export_full_scene(scene['asset_id'], params['dataset'], out, **band_options)
             except (QueueTimeout, TransferCancelled):
                 raise
             except FullSceneDiskSpaceError:
                 raise HTTPException(507, 'Máy chủ không đủ dung lượng để tạo GeoTIFF nguyên cảnh.') from None
             except Exception as exc:
-                out.unlink(missing_ok=True)
                 logger.warning('Full scene export failed: dataset=%s error_type=%s',
                                params['dataset'], type(exc).__name__)
                 raise HTTPException(502, 'Không tạo được GeoTIFF nguyên cảnh từ GEE. Hãy thử tải lại.') from None
-            return FileResponse(out, media_type='image/tiff', filename=filename,
-                                background=BackgroundTask(out.unlink, missing_ok=True) if scene_export is None else None)
+            return response
         if params['selection_mode'] == 'vector' and params['source'] != 'gee':
             raise HTTPException(409, 'Vector ROI downloads are unsupported for external providers')
         if params['source'] == 'eodag':
@@ -364,11 +474,21 @@ def register_scene_catalog(api):
                 query['commune_id'] = params['commune_id']
             if params['source'] == 'aws':
                 target = '/api/s2/aws/download'
+                if params.get('s2_level'):
+                    query['s2_level'] = params['s2_level']
             else:
                 target = '/api/s2/bands'
                 query.update(action='download', bands='B02,B03,B04,B08,B11,B12')
             return RedirectResponse(target + '?' + urlencode(query), status_code=303)
-        filename = f'{params["dataset"]}_{Path(scene["asset_id"]).name}{suffix}.tif'
+        mode = params['selection_mode']
+        if mode == 'rectangle':
+            tag = rectangle_tag(RectangleROI(**params['rectangle']))
+        elif mode == 'point':
+            tag = point_tag(params['lon'], params['lat'], params['radius_m'], params['rotation_deg'])
+        else:
+            id_field = 'vector_roi_id' if mode == 'vector' else f'{mode}_id'
+            tag = f'{mode}_{params[id_field]}'
+        filename = f'{params["dataset"]}_{Path(scene["asset_id"]).name}{suffix}_{tag}.tif'
         main._ensure_ee()
         if params['dataset'] == 'sentinel2' and params['selection_mode'] == 'province':
             geometry = params.get('roi_geometry')
@@ -377,12 +497,12 @@ def register_scene_catalog(api):
                 if province is None:
                     raise HTTPException(404, 'Không tìm thấy ranh giới tỉnh.')
                 geometry = province.geometry
-            out = scene_output(scene_export, filename, temporary=True)
             band_options = {key: params[key] for key in ('s2_auxiliary_bands', 's2_band_preset')
                             if params.get(key) is not None}
             try:
-                export_s2_province(scene['asset_id'], out, province_geometry=geometry,
-                                   footprint=scene.get('footprint'), **band_options)
+                with scene_delivery(main._DOWNLOADS_DIR, filename, scene_export) as (out, response):
+                    export_s2_province(scene['asset_id'], out, province_geometry=geometry,
+                                       footprint=scene.get('footprint'), **band_options)
             except (QueueTimeout, TransferCancelled):
                 raise
             except SceneDoesNotCoverProvince:
@@ -390,11 +510,9 @@ def register_scene_catalog(api):
             except FullSceneDiskSpaceError:
                 raise HTTPException(507, 'Máy chủ không đủ dung lượng để xuất ảnh theo tỉnh.') from None
             except Exception as exc:
-                out.unlink(missing_ok=True)
                 logger.warning('Province scene export failed: error_type=%s', type(exc).__name__)
                 raise HTTPException(502, 'Không tạo được GeoTIFF Sentinel-2 theo tỉnh từ GEE.') from None
-            return FileResponse(out, media_type='image/tiff', filename=filename,
-                                background=BackgroundTask(out.unlink, missing_ok=True) if scene_export is None else None)
+            return response
         if params['selection_mode'] == 'vector':
             import ee
             roi = ee.Geometry(params['roi_geometry'], geodesic=False)
@@ -413,34 +531,38 @@ def register_scene_catalog(api):
             scale = main._scale_for(params['dataset'])
             grid = main.build_rotated_grid(params['lon'], params['lat'], params['radius_m'], params['rotation_deg'], scale) if params['rotation_deg'] else None
             center_lat = params['lat']
-        image = imagery.load_timeseries_scene(scene['asset_id'], params['dataset'])
+        image = imagery.load_timeseries_scene(scene['asset_id'], params['dataset'],
+                                              **s2_level_options(params.get('s2_level')))
         scale = main._scale_for(params['dataset'])
         envelope = main.source_bbox(bbox, scale, center_lat) if grid else bbox
         band_options = {key: params[key] for key in ('s2_auxiliary_bands', 's2_band_preset')
                         if params.get(key) is not None}
-        out = scene_output(scene_export, filename)
-        raw = out.with_suffix('.source.tif') if grid else out
+        band_options.update(s2_level_options(params.get('s2_level')))
         check = {'check': scene_export.check} if scene_export is not None else {}
         try:
-            with scene_download_admission():
-                urls = main.download_geotiff(image, params['dataset'], envelope, scale,
-                                            clip_region=None if grid else roi, **band_options)
-                main.merge_band_tiffs(urls, raw, preserve_masks=True)
-            if grid:
-                main.warp_to_grid(raw, out, grid, **check)
-            if params['selection_mode'] == 'vector':
-                mask_raster_to_polygon(out, params['roi_geometry'], **check)
+            with scene_delivery(main._DOWNLOADS_DIR, filename, scene_export) as (out, response):
+                raw = out.with_suffix('.source.tif') if grid else out
+                with scene_download_admission():
+                    urls = main.download_geotiff(image, params['dataset'], envelope, scale,
+                                                clip_region=None if grid else roi, **band_options)
+                    main.merge_band_tiffs(urls, raw, preserve_masks=True)
+                if grid:
+                    main.warp_to_grid(raw, out, grid, **check)
+                    raw.unlink()
+                if params['selection_mode'] == 'vector':
+                    mask_raster_to_polygon(out, params['roi_geometry'], **check)
         except FullSceneDiskSpaceError:
             raise HTTPException(507, 'Máy chủ không đủ dung lượng để xuất GeoTIFF.') from None
-        finally:
-            if grid:
-                raw.unlink(missing_ok=True)
-        return FileResponse(out, media_type='image/tiff', filename=filename)
+        return response
+
+    async def download(search_id: str, index: int, extent: Literal['roi', 'scene'] = 'roi'):
+        return await run_scene_writer(write_download, search_id, index, extent)
 
     # Local Pydantic model is supplied explicitly so FastAPI resolves it without a forward reference.
     search.__annotations__['body'] = CatalogRequest
     api.post('/api/scene-catalog')(search)
     api.get('/api/scene-catalog/{search_id}')(page)
     api.get('/api/scene-catalog/{search_id}/thumbnail/{index}')(thumbnail)
+    api.get('/api/scene-catalog/{search_id}/map-preview/{index}')(map_preview)
     api.get('/api/scene-catalog/{search_id}/download/{index}')(download)
     return store

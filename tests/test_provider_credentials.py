@@ -132,3 +132,38 @@ class TestProviderSettings(unittest.TestCase):
         self.assertNotIn('private-path', failed.text)
         self.assertEqual(path.read_bytes(), previous)
         self.assertEqual(list(self.directory.iterdir()), [path])
+
+    def test_tasking_pricing_keys_save_write_only_and_stay_optional(self):
+        payloads = {
+            'skyfi': {'api_key': 'skyfi-secret-123'},
+            'planet': {'api_key': 'planet-secret-456', 'plan_id': 'PL-0042'},
+            'iceye': {'client_id': 'iceye-client', 'client_secret': 'iceye-secret-789'},
+            'umbra': {'api_token': 'umbra-token-xyz'},
+        }
+        for provider, payload in payloads.items():
+            with self.subTest(provider=provider):
+                self.assertEqual(self.client.get(_API).json()[provider], 'not_saved')
+                res = self.save(provider, payload)
+                self.assertEqual(res.status_code, 200)
+                self.assertEqual(res.json(), {'state': 'restart_required'})
+                for secret in payload.values():
+                    self.assertNotIn(secret, res.text)
+
+        # Planet optional plan_id may also be blank
+        self.assertEqual(self.save('planet', {'api_key': 'planet-secret-456', 'plan_id': ''}).status_code, 200)
+
+        provider_credentials.active_credentials.cache_clear()
+        status = self.client.get(_API)
+        for provider in payloads:
+            self.assertEqual(status.json()[provider], 'active')
+        self.assertNotIn('skyfi-secret-123', status.text)
+        self.assertNotIn('iceye-secret-789', status.text)
+        self.assertNotIn('umbra-token-xyz', status.text)
+
+        # Optional tasking providers never pollute the core /availability missing banner
+        with patch.dict(os.environ, {'CDSE_USERNAME': 'u', 'CDSE_PASSWORD': 'p',
+                                     'Access_Key_S3': 'a', 'Secret_Key_S3': 's'}, clear=True), \
+             patch.object(ee_session, '_BASE_DIR', self.directory), \
+             patch.object(ee_session, '_initialized', True):
+            avail = self.client.get(f'{_API}/availability').json()
+        self.assertEqual(avail, {'missing': {}, 'restart_required': []})

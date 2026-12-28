@@ -93,7 +93,7 @@ class SnapshotAPITests(unittest.TestCase):
                 store.get('legacy', request={**request, 'scene_grouping': 'near_date'})
 
     def test_token_download_skips_search_and_rejects_changed_bands(self):
-        from fastapi.testclient import TestClient
+        from tests.local_client import local_client
         from app import main
         from app.download_models import FrozenSelection, PIPELINE_VERSION
         from app.download_store import SelectionStore
@@ -123,7 +123,7 @@ class SnapshotAPITests(unittest.TestCase):
              mock.patch('app.download_snapshots.freeze_selection', side_effect=frozen), \
              mock.patch('app.download_snapshots.restore_selection', return_value=image), \
              mock.patch.object(main, 'download_geotiff', return_value=[]), \
-             mock.patch.object(main, 'merge_band_tiffs', side_effect=write), TestClient(main.app) as client:
+             mock.patch.object(main, 'merge_band_tiffs', side_effect=write), local_client(main.app) as client:
             response = client.post('/api/scene', json=body)
             self.assertEqual(response.status_code,200,response.text)
             data = response.json()

@@ -7,13 +7,15 @@ Chạy: .venv/Scripts/python.exe -m unittest discover tests
 from __future__ import annotations
 
 import sys
+from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi.testclient import TestClient  # noqa: E402
+from tests.local_client import local_client
 from pydantic import ValidationError  # noqa: E402
 
 from app import main  # noqa: E402
@@ -24,7 +26,7 @@ class TestS3OnlyAPI(unittest.TestCase):
         with mock.patch.object(main, "get_s3_credentials", side_effect=RuntimeError("S3 credentials missing")), \
                 mock.patch.object(main, "get_token") as token, \
                 mock.patch.object(main, "get_product_s3_path") as path:
-            response = TestClient(main.app).get(
+            response = local_client(main.app).get(
                 "/api/s1/s3/download", params={"product_id": "12345678-1234-1234-1234-123456789abc"}
             )
         self.assertEqual(response.status_code, 400)
@@ -39,7 +41,7 @@ class TestS3OnlyAPI(unittest.TestCase):
                 mock.patch.object(main, "get_token") as token, \
                 mock.patch.object(main, "get_product_s3_path", return_value="/eodata/example.SAFE"), \
                 mock.patch.object(main, "s3_list_product_files", return_value=[]):
-            response = TestClient(main.app).get(
+            response = local_client(main.app).get(
                 "/api/s1/s3/download", params={"product_id": "12345678-1234-1234-1234-123456789abc"}
             )
         self.assertEqual(response.status_code, 200)
@@ -49,27 +51,29 @@ class TestS3OnlyAPI(unittest.TestCase):
 
 class TestTimeSeriesAPI(unittest.TestCase):
     def setUp(self):
-        import uuid
-        self.root = Path(__file__).resolve().parent.parent / "downloads" / ("test-api-timeseries-" + str(uuid.uuid4()))
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
         self.store = main.TimeSeriesStore(self.root)
+        self.batch_store = main.BatchStore(self.root)
         self.service = main.TimeSeriesService(self.store)
         self.patches = [mock.patch.object(main, "_timeseries_store", self.store),
                         mock.patch.object(main, "_timeseries_service", self.service),
+                        mock.patch.object(main, "_batch_store", self.batch_store),
+                        mock.patch.object(main, "_batch_service", main.BatchService(self.batch_store, self.service)),
                         mock.patch.object(main, "_ensure_ee"),
                         mock.patch.object(main, "_resolve_selection", return_value=(object(), __import__("app.geo", fromlist=["Bbox"]).Bbox(106, 9, 108, 11), None))]
         for patch in self.patches:
             patch.start()
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
         self.body = dict(dataset="sentinel2", lon=107, lat=10, radius_m=2000,
                          start_date="2026-01-01", end_date="2026-01-01")
 
     def tearDown(self):
-        import shutil
         self.service.shutdown()
         self.client.close()
         for patch in reversed(self.patches):
             patch.stop()
-        shutil.rmtree(self.root)
 
     def search(self, scenes):
         with mock.patch.object(main, "list_timeseries_scenes", return_value=scenes) as listing:
@@ -109,14 +113,35 @@ class TestTimeSeriesAPI(unittest.TestCase):
         self.assertEqual(self.client.get("/api/timeseries/jobs/missing").status_code, 404)
         self.assertEqual(self.client.get("/api/timeseries/jobs/missing/download").status_code, 404)
 
-    def test_job_idempotency_busy_status_and_download(self):
+    def test_job_idempotency_queue_order_and_download(self):
         scene = dict(asset_id="asset/a", timestamp="2026-01-01T00:00:00Z", date="2026-01-01")
         first, second = self.search([scene]), self.search([scene])
-        with mock.patch.object(self.service, "run_timeseries_job"):
-            job = self.client.post("/api/timeseries/jobs", json={"search_id": first["search_id"]}).json()
-            duplicate = self.client.post("/api/timeseries/jobs", json={"search_id": first["search_id"]}).json()
-            self.assertEqual(job["job_id"], duplicate["job_id"])
-            self.assertEqual(self.client.post("/api/timeseries/jobs", json={"search_id": second["search_id"]}).status_code, 409)
+        started, release, second_done = Event(), Event(), Event()
+        order = []
+
+        def worker(job_id):
+            order.append(job_id)
+            if len(order) == 1:
+                started.set()
+                release.wait(5)
+            else:
+                second_done.set()
+
+        with mock.patch.object(self.service, "run_timeseries_job", side_effect=worker):
+            try:
+                job = self.client.post("/api/timeseries/jobs", json={"search_id": first["search_id"]}).json()
+                self.assertTrue(started.wait(4))
+                duplicate = self.client.post("/api/timeseries/jobs", json={"search_id": first["search_id"]}).json()
+                self.assertEqual(job["job_id"], duplicate["job_id"])
+                response = self.client.post("/api/timeseries/jobs", json={"search_id": second["search_id"]})
+                self.assertEqual(response.status_code, 200)
+                queued = response.json()
+                self.assertEqual(queued["status"], "queued")
+                self.assertEqual(order, [job["job_id"]])
+            finally:
+                release.set()
+            self.assertTrue(second_done.wait(4))
+            self.assertEqual(order, [job["job_id"], queued["job_id"]])
         self.assertEqual(self.client.get(f"/api/timeseries/jobs/{job['job_id']}/download").status_code, 409)
         directory = self.store._job_dir(job["job_id"])
         directory.mkdir()
@@ -129,11 +154,16 @@ class TestTimeSeriesAPI(unittest.TestCase):
         scene = dict(asset_id="asset/a", timestamp="2026-01-01T00:00:00Z", date="2026-01-01")
         data = self.search([scene])
         queued = self.store.create_job(data["search_id"])
-        with TestClient(main.app) as client:
-            self.assertEqual(client.get(f"/api/timeseries/jobs/{queued['job_id']}").json()["status"], "interrupted")
-        with TestClient(main.app) as client:
-            self.assertEqual(client.get("/api/health").status_code, 200)
-        main._timeseries_service.shutdown()
+        running = self.store.create_job(self.search([scene])["search_id"])
+        self.store._update_job(running["job_id"], status="running")
+        started = Event()
+        with mock.patch.object(main.TimeSeriesService, "run_timeseries_job", side_effect=lambda _: started.set()) as worker:
+            with local_client(main.app) as client:
+                self.assertTrue(started.wait(4))
+                worker.assert_called_once_with(queued['job_id'])
+                self.assertEqual(client.get(f"/api/timeseries/jobs/{running['job_id']}").json()["status"], "interrupted")
+            with local_client(main.app) as client:
+                self.assertEqual(client.get("/api/health").status_code, 200)
 
     def test_collection_permission_failure_is_sanitized(self):
         with mock.patch.object(main, "list_timeseries_scenes", side_effect=RuntimeError("https://signed-secret")):
@@ -253,7 +283,7 @@ def _slc(pid: str, start: str, orbit=151, direction="DESCENDING") -> dict:
 
 class TestS1SlcScenes(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
 
     def _get(self, **params):
         base = {"lon": 107.0, "lat": 16.0, "start_date": "2026-01-01", "end_date": "2026-03-01"}
@@ -292,7 +322,7 @@ class TestS1SlcScenes(unittest.TestCase):
 
 class TestS1Pairs(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
 
     def _get(self, **params):
         base = {"lon": 107.0, "lat": 16.0, "start_date": "2026-01-01", "end_date": "2026-03-01"}
@@ -336,7 +366,7 @@ class TestS1Pairs(unittest.TestCase):
 
 class TestS1Download(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
 
     def test_invalid_product_id_400(self):
         res = self.client.get("/api/s1/download", params={"product_id": "../etc/passwd"})

@@ -1,8 +1,10 @@
-"""Bounded overlap calibration in surface-reflectance units, not display RGB."""
+"""Bounded overlap calibration of reflectance values."""
 from collections import Counter
 
 import ee
 import numpy as np
+
+from .s2_products import l1c_clear_mask, s2_level_options
 
 
 S2_BANDS = ['B2', 'B3', 'B4', 'B8', 'B11', 'B12', 'B1', 'B5', 'B6', 'B7', 'B8A', 'B9']
@@ -69,9 +71,11 @@ def apply_coefficients(image: ee.Image, coefficients: dict) -> ee.Image:
     return image.addBands(adjusted, overwrite=True)
 
 
-def _clear_spectra(image, dataset, bands):
+def _clear_spectra(image, dataset, bands, *, s2_level=None):
     """QA affects estimation only; output is never masked by this function."""
-    if dataset == 'sentinel2':
+    if s2_level == 'l1c':
+        clear = l1c_clear_mask(image)
+    elif dataset == 'sentinel2':
         scl = image.select('SCL')
         clear = scl.eq(4).Or(scl.eq(5)).Or(scl.eq(6)).Or(scl.eq(7))
     else:
@@ -80,11 +84,11 @@ def _clear_spectra(image, dataset, bands):
     return image.select(bands).updateMask(clear)
 
 
-def _sample_overlap(image, references, dataset, bands, roi):
-    source = _clear_spectra(image, dataset, bands).rename(['s_' + b for b in bands])
+def _sample_overlap(image, references, dataset, bands, roi, *, s2_level=None):
+    source = _clear_spectra(image, dataset, bands, **s2_level_options(s2_level)).rename(['s_' + b for b in bands])
     candidates = []
     for index, reference in reversed(list(references.items())):
-        clear = _clear_spectra(reference, dataset, bands).rename(['r_' + b for b in bands])
+        clear = _clear_spectra(reference, dataset, bands, **s2_level_options(s2_level)).rename(['r_' + b for b in bands])
         valid = clear.mask().reduce(ee.Reducer.min()).unmask(0, sameFootprint=False).gt(0)
         # Every paired band must come from the label's scene. Replace the
         # sample-only masks with shared binary validity: retaining fractional
@@ -103,7 +107,7 @@ def _sample_overlap(image, references, dataset, bands, roi):
         seed=42, dropNulls=True, tileScale=4, geometries=False).limit(MAX_SAMPLES)
 
 
-def balance_sources(sources, dataset, roi, evaluate, scene_ids):
+def balance_sources(sources, dataset, roi, evaluate, scene_ids, *, s2_level=None):
     """Calibrate contributors in descending priority, with a bounded retry graph.
 
     evaluate materializes a sample under the caller's shared aggregation lock.
@@ -111,6 +115,8 @@ def balance_sources(sources, dataset, roi, evaluate, scene_ids):
     partially calibrated scenes can still be rendered with per-band status.
     """
     bands = S2_BANDS if dataset == 'sentinel2' else LANDSAT_BANDS
+    if s2_level == 'l1c':
+        bands = bands + ['B10']
     images = list(sources)
     reports = [dict(scene_id=name, status='skipped', reason='insufficient_overlap') for name in scene_ids]
     report = dict(method=METHOD, spectral_values_modified=False, sample_scale_m=SAMPLE_SCALE_M,
@@ -129,7 +135,8 @@ def balance_sources(sources, dataset, roi, evaluate, scene_ids):
                 reports[index]['reason'] = 'sampling_budget_exhausted'
                 continue
             calls += 1
-            payload = evaluate(_sample_overlap(sources[index], references, dataset, bands, roi))
+            payload = evaluate(_sample_overlap(sources[index], references, dataset, bands, roi,
+                                               **s2_level_options(s2_level)))
             pairs = [feature['properties'] for feature in payload.get('features', [])]
             counts = Counter(row['reference_index'] for row in pairs)
             if not counts or max(counts.values()) < MIN_SAMPLES:

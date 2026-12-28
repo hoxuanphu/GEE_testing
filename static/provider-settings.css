@@ -29,6 +29,7 @@ main { width: min(100% - 32px, 640px); margin: 32px auto; }
 a { color: var(--action); }
 h1 { margin: 16px 0 4px; font-size: 1.65rem; }
 h2 { margin: 0 0 4px; font-size: 1.1rem; }
+.section-heading { margin: 28px 0 4px; font-size: 1.25rem; }
 p { margin: 0; color: var(--muted); }
 form { margin-top: 16px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
 label { display: block; margin-top: 12px; font-weight: 600; }

@@ -18,6 +18,7 @@ from .frame_models import FrameError
 from .geo import MAX_GEOGRAPHIC_LAT, MAX_RECTANGLE_DIMENSION_M, point_roi
 from .platforms import validate_platform
 from .reference_frame import reference_footprint
+from .s2_products import S2Level, s2_level_options
 
 CSV_COLUMNS = ('name', 'date', 'timestamp', 'asset_id', 'source', 'cloud_pct')
 GEE_DATASETS = {'sentinel2', 'landsat', 's1gee', 'nicfi', 'dynamic_world', 's5p'}
@@ -37,7 +38,7 @@ def register_scene_inventory(api):
     class InventoryRequest(main.PointSelectionRequest):
         model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
         dataset: Literal['sentinel2', 'landsat', 's1gee', 'nicfi', 'dynamic_world', 's5p',
-                         's2', 's2aws', 's1', 's1slc', 's3']
+                         's2', 's2aws', 's1', 's1slc', 's1ocn', 's3']
         selection_mode: Literal['point', 'rectangle', 'province', 'commune', 'reference', 'vector'] = 'point'
         source: Literal['cdse', 'aws'] = 'cdse'
         lon: float | None = Field(None, ge=-180, le=180)
@@ -53,6 +54,7 @@ def register_scene_inventory(api):
         start_date: str
         end_date: str
         platform: str | None = None
+        s2_level: S2Level | None = None
         polarization: Literal['vv', 'vh', 'vvvh', 'hh', 'hv', 'hhhv'] = 'vvvh'
         orbit_pass: Literal['ASCENDING', 'DESCENDING'] | None = None
         relative_orbit: int | None = Field(None, ge=1, le=175)
@@ -73,6 +75,8 @@ def register_scene_inventory(api):
             if self.start_date > self.end_date or self.end_date == '9999-12-31':
                 raise ValueError('Invalid date interval')
             self.platform = validate_platform(self.dataset, self.platform)
+            if self.s2_level is not None and self.dataset not in ('sentinel2', 's2', 's2aws'):
+                raise ValueError('s2_level requires a Sentinel-2 dataset')
             if self.dataset != 's1gee' and (self.orbit_pass is not None or self.relative_orbit is not None):
                 raise ValueError('Orbit filters require dataset=s1gee')
             if self.selection_mode == 'point' and (self.lon is None or self.lat is None):
@@ -126,7 +130,8 @@ def register_scene_inventory(api):
             scenes = sources.list_scenes(dataset=body.dataset, source=source, geometry=geometry,
                 start=body.start_date, end=body.end_date, platform=body.platform,
                 polarization=body.polarization, product=body.product, product_type=body.product_type,
-                orbit_pass=body.orbit_pass, relative_orbit=body.relative_orbit)
+                orbit_pass=body.orbit_pass, relative_orbit=body.relative_orbit,
+                **s2_level_options(body.s2_level))
         except HTTPException:
             raise
         except sources.InventoryIncomplete as exc:

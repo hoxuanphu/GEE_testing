@@ -31,7 +31,7 @@
     const rows = data.scenes.map(scene => {
       const row = document.createElement('div');
       row.style.cssText = 'padding:12px 0;overflow-wrap:anywhere';
-      window.SceneThumbnails?.append(row, scene, `${data.parameters.product} · ${scene.timestamp}`);
+      window.SceneThumbnails?.append(row, scene, `${data.parameters.product} · ${scene.timestamp}`, 'scene-row-with-thumbnail', false);
       const label = document.createElement('p');
       label.textContent = `${scene.timestamp} — ${scene.scene_id}`;
       const download = document.createElement('button');

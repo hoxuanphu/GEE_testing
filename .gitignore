@@ -17,3 +17,16 @@ wheels/
 /*.png
 /*_out.txt
 /.claude/
+
+# Local service-account credentials
+/hopeful-vine-515115-n1-*.json
+
+# Local assistant skills and scratch utilities
+/.agents/
+/.github/prompts/
+/check_tif.py
+/check_usage.py
+/inspect_tif.py
+/validate_frame_projection_live.py
+/validate_matched_frame_browser.py
+/validate_matched_frame_live.py

@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .s2_products import S2Level
+
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
 MAX_DIMENSION = 30000
@@ -104,6 +106,7 @@ class ReferenceFrame(FrameGrid):
 class FrameSearchRequest(FrameContract):
     reference_id: UUID
     dataset: Literal['sentinel2', 's1gee'] = 'sentinel2'
+    s2_level: S2Level | None = None
     selection_context: Literal['reference', 'reference_roi'] = 'reference'
     start_date: date
     end_date: date
@@ -129,6 +132,10 @@ class FrameSearchRequest(FrameContract):
     def valid_search(self):
         from .platforms import validate_platform
         validate_platform(self.dataset, self.platform)
+        if self.s2_level is not None and self.dataset != 'sentinel2':
+            raise ValueError('s2_level requires dataset=sentinel2')
+        if self.s2_level == 'l1c' and (self.min_cloud_shadow_pct is not None or self.max_cloud_shadow_pct is not None):
+            raise ValueError('L1C không có chỉ số mây + bóng theo SCL trong ROI.')
         if self.end_date < self.start_date or (self.end_date - self.start_date).days >= 366:
             raise ValueError('Khoảng ngày phải từ 1 đến 366 ngày.')
         if self.end_date == date.max:
@@ -190,4 +197,10 @@ def bands_for(request) -> list[str]:
         dataset, preset, polarization = request['dataset'], request.get('band_preset', 'full'), request.get('polarization', 'vvvh')
     else:
         dataset, preset, polarization = request.dataset, request.band_preset, request.polarization
-    return list(S2_PRESETS[preset] if dataset == 'sentinel2' else S1_POLARIZATIONS[polarization])
+    if dataset != 'sentinel2':
+        return list(S1_POLARIZATIONS[polarization])
+    level = request.get('s2_level') if isinstance(request, dict) else request.s2_level
+    bands = list(S2_PRESETS[preset])
+    if preset == 'full' and level == 'l1c':
+        bands.insert(bands.index('B11'), 'B10')
+    return bands

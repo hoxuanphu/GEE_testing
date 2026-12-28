@@ -17,15 +17,16 @@ from typing import Annotated, Literal
 from urllib.parse import urlencode
 
 import requests
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from rasterio.errors import RasterioError
 from starlette.background import BackgroundTask
 
 from .request_timing import SearchTimingMiddleware, measure_call
+from .local_access import LocalAccessMiddleware
+from .scene_delivery import cleanup_deliveries
 from . import cdse, imagery, scene_thumbnails
 from .scene_snapshots import SceneSnapshots
 from .download_metrics import DownloadTimingMiddleware, measure as measure_download
@@ -35,7 +36,9 @@ from .timeseries import BusyError, TimeSeriesService, TimeSeriesStore
 from .timeseries_batches import BatchStore, BatchService
 from .timeseries_batch_api import register_batch_routes
 from .imagery import list_timeseries_scenes, timeseries_source_metadata
+from .s2_products import S2Level, s2_level_options
 from .timeseries_metadata import search_failure
+from .tasking import router as tasking_router
 
 from .cdse import (
     build_pairs,
@@ -44,6 +47,8 @@ from .cdse import (
     open_product,
     search_s1,
     search_s1_area,
+    search_s1_ocn,
+    search_s1_raw,
     search_s1_slc,
     search_s2,
     search_s2_area,
@@ -70,7 +75,7 @@ from .admin_boundaries import (
 )
 from .commune_boundaries import Commune, commune_feature, get_commune, list_communes
 from .ee_session import init_ee
-from .platforms import validate_platform
+from .platforms import platform_label, validate_platform
 from .provider_credentials import PROVIDERS, active_credentials
 from .provider_credentials_api import router as local_provider_settings_router
 from .vector_store import VectorStore
@@ -85,6 +90,7 @@ from .geo import (
     source_footprint,
 )
 from .raster_grid import build_rotated_grid, warp_to_grid, grid_profile, write_grid_band
+from .roi_filenames import point_tag, rectangle_tag
 from .imagery import (
     LANDSAT_SCALE,
     NICFI_SCALE,
@@ -142,6 +148,8 @@ async def _application_lifespan(application):
         _timeseries_service = TimeSeriesService(_timeseries_store)
     _timeseries_service.recover_interrupted_jobs()
     _timeseries_service.cleanup_expired_jobs()
+    _umbra_store.cleanup_expired_jobs()
+    _iceye_store.cleanup_expired_jobs()
     _batch_service = BatchService(_batch_store, _timeseries_service)
     _batch_store.recover()
     _batch_store.cleanup()
@@ -155,6 +163,8 @@ async def _application_lifespan(application):
         while True:
             await asyncio.sleep(3600)
             await asyncio.to_thread(_timeseries_service.cleanup_expired_jobs)
+            await asyncio.to_thread(_umbra_store.cleanup_expired_jobs)
+            await asyncio.to_thread(_iceye_store.cleanup_expired_jobs)
             await asyncio.to_thread(_batch_store.cleanup)
             await asyncio.to_thread(_frame_service.cleanup)
             if _download_service is not None:
@@ -167,6 +177,8 @@ async def _application_lifespan(application):
         cleanup_task.cancel()
         with suppress(asyncio.CancelledError):
             await cleanup_task
+        await asyncio.to_thread(_umbra_catalog.shutdown)
+        await asyncio.to_thread(_iceye_catalog.shutdown)
         await asyncio.to_thread(_batch_service.pause_active)
         await asyncio.to_thread(_esri_service.shutdown)
         if _esri_service._thread is not None:
@@ -186,6 +198,7 @@ async def _lifespan(application):
     if not task_lock.acquire():
         raise RuntimeError('Một server khác đang quản lý thư mục tải này.')
     try:
+        await asyncio.to_thread(cleanup_deliveries, _DOWNLOADS_DIR)
         async with _application_lifespan(application):
             yield
     finally:
@@ -202,13 +215,6 @@ async def export_queue_timeout(request,exc):
     from fastapi.responses import JSONResponse
     return JSONResponse({'code':'queue_timeout','detail':'Hàng đợi tải ảnh đã hết thời gian chờ; hãy thử lại sau.'},
                         status_code=503,headers={'Retry-After':'30'})
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -333,7 +339,7 @@ def _mosaic_snapshot_key(base, method, grouping, days, mask, balance, merge):
     return base + json.dumps([method, grouping, days, mask, balance, merge])
 
 
-def _color_snapshot_key(dataset, start, end, mode, bbox, area, rotation, *, s2_band_preset=None, **coordinates):
+def _color_snapshot_key(dataset, start, end, mode, bbox, area, rotation, *, s2_band_preset=None, s2_level=None, **coordinates):
     active_fields = ('lon', 'lat', 'radius_m') if mode == 'point' else (
         ('center_lon', 'center_lat', 'width_m', 'height_m') if mode == 'rectangle' else ())
     coordinates = {field: coordinates[field] for field in ('platform', *active_fields)}
@@ -341,17 +347,20 @@ def _color_snapshot_key(dataset, start, end, mode, bbox, area, rotation, *, s2_b
                            bbox=_bbox_dict(bbox), area_id=area.id if area else None,
                            geometry=area.geometry if area else None,
                            rotation=rotation % 360, s2_band_preset=s2_band_preset,
-                           **coordinates), sort_keys=True)
+                           **s2_level_options(s2_level), **coordinates), sort_keys=True)
 
 
 S2BandPreset = Literal['rgbnir']
 
 
-def _validate_s2_band_preset(dataset, preset, auxiliary_bands):
-    if preset is not None:
+def _validate_s2_options(dataset, preset, auxiliary_bands, s2_level):
+    if s2_level is not None and dataset not in ('sentinel2', 's2', 's2aws'):
+        raise ValueError('s2_level requires a Sentinel-2 dataset')
+    if any(option is not None for option in (preset, auxiliary_bands)):
         if dataset != 'sentinel2':
-            raise ValueError('s2_band_preset requires dataset=sentinel2')
-        s2_export_bands(auxiliary_bands, s2_band_preset=preset)
+            raise ValueError('Sentinel-2 band options require dataset=sentinel2')
+    if dataset == 'sentinel2' and any(option is not None for option in (preset, auxiliary_bands, s2_level)):
+        s2_export_bands(auxiliary_bands, s2_band_preset=preset, s2_level=s2_level)
 
 
 def _ensure_ee() -> None:
@@ -429,15 +438,7 @@ class SceneRequest(PointSelectionRequest):
     platform: str | None = None
     s2_auxiliary_bands: list[str] | None = None
     s2_band_preset: S2BandPreset | None = None
-
-    @field_validator('s2_auxiliary_bands')
-    @classmethod
-    def valid_auxiliary_bands(cls, value, info):
-        if value is not None:
-            if info.data.get('dataset') != 'sentinel2':
-                raise ValueError('s2_auxiliary_bands requires dataset=sentinel2')
-            s2_export_bands(value)
-        return value
+    s2_level: S2Level | None = None
 
     composite_method: Literal["mosaic", "median", "medoid", "base-score", "raw"] = Field(
         "raw", description="Province mode: how to composite multiple scenes"
@@ -446,7 +447,7 @@ class SceneRequest(PointSelectionRequest):
     @model_validator(mode="after")
     def valid_platform(self):
         self.platform = validate_platform(self.dataset, self.platform)
-        _validate_s2_band_preset(self.dataset, self.s2_band_preset, self.s2_auxiliary_bands)
+        _validate_s2_options(self.dataset, self.s2_band_preset, self.s2_auxiliary_bands, self.s2_level)
         _validate_color_balance(self.color_balance, self.dataset, self.selection_mode,
                                 self.merge_scenes, self.composite_method)
         _validate_mosaic_options(self.dataset, self.selection_mode, self.merge_scenes, self.composite_method,
@@ -455,9 +456,10 @@ class SceneRequest(PointSelectionRequest):
 
     def download_parameters(self):
         parameters = self.model_dump()
-        if self.s2_band_preset is None:
-            # Keep the request identity of existing download tokens and artifacts.
-            parameters.pop('s2_band_preset')
+        # Preserve the request identity of existing download tokens and artifacts.
+        for key in ('s2_band_preset', 's2_level'):
+            if parameters[key] is None:
+                parameters.pop(key)
         return parameters
 
     @field_validator("start_date", "end_date")
@@ -624,15 +626,7 @@ class TimeSeriesRequest(PointSelectionRequest):
     platform: str | None = None
     s2_auxiliary_bands: list[str] | None = None
     s2_band_preset: S2BandPreset | None = None
-
-    @field_validator('s2_auxiliary_bands')
-    @classmethod
-    def valid_auxiliary_bands(cls, value, info):
-        if value is not None:
-            if info.data.get('dataset') != 'sentinel2':
-                raise ValueError('s2_auxiliary_bands requires dataset=sentinel2')
-            s2_export_bands(value)
-        return value
+    s2_level: S2Level | None = None
 
     @field_validator("start_date", "end_date")
     @classmethod
@@ -645,7 +639,7 @@ class TimeSeriesRequest(PointSelectionRequest):
     @model_validator(mode="after")
     def valid_interval(self):
         self.platform = validate_platform(self.dataset, self.platform)
-        _validate_s2_band_preset(self.dataset, self.s2_band_preset, self.s2_auxiliary_bands)
+        _validate_s2_options(self.dataset, self.s2_band_preset, self.s2_auxiliary_bands, self.s2_level)
         if self.selection_mode == 'point' and (self.lon is None or self.lat is None):
             raise ValueError('lon and lat are required for point selection')
         if self.selection_mode == 'rectangle' and 'radius_m' in self.model_fields_set:
@@ -698,16 +692,20 @@ def search_timeseries(body: TimeSeriesRequest) -> dict:
                                        rectangle.center_lat if rectangle else body.lat or 0,
                                        body.start_date, end_exclusive, body.polarization,
                                        include_footprint=True,
+                                       **s2_level_options(body.s2_level),
                                        **({"roi": roi} if rectangle or body.rotation_deg or body.selection_mode == 'vector' else {}),
                                        **({'platform': body.platform} if body.platform is not None else {}))
         stage = 'parameters'
         parameters = body.model_dump()
+        if body.s2_level is None:
+            parameters.pop('s2_level')
         if rectangle is None:
             for field in ('center_lon', 'center_lat', 'width_m', 'height_m'):
                 parameters.pop(field, None)
         parameters.update(timeseries_source_metadata(body.dataset, body.polarization,
                                                      body.s2_auxiliary_bands,
-                                                     s2_band_preset=body.s2_band_preset))
+                                                     s2_band_preset=body.s2_band_preset,
+                                                     **s2_level_options(body.s2_level)))
         parameters["bbox"] = vars(bbox)
         parameters["crs"] = "EPSG:4326"
         parameters["roi_geometry"] = (area.geometry if body.selection_mode == 'vector' else rectangle.geometry if rectangle else
@@ -776,19 +774,151 @@ async def timeseries_thumbnail(search_id: str, index: int):
 
 
 _component_thumbnail_snapshots = SceneSnapshots(capacity=128)
+_s1_map_preview_snapshots = SceneSnapshots(capacity=128)
+_provider_map_preview_snapshots = SceneSnapshots(capacity=128)
 
 
-def _component_thumbnail_links(scenes, dataset, geometry, polarization='vvvh'):
+def _optional_point_roi(lon: float, lat: float, radius_m: float = 0.0, rotation_deg: float = 0.0):
+    if radius_m and 0 < radius_m <= _MAX_RADIUS_M:
+        return point_roi(lon, lat, radius_m, rotation_deg % 360)
+    return None, None
+
+
+def _attach_provider_map_previews(products, source: str, roi_geometry=None, roi_bbox=None):
+    """Attach Leaflet map_preview metadata to CDSE / S3 CDSE / AWS scene lists."""
+    if not products or source not in ('cdse', 'aws'):
+        return products
+    roi_bounds = scene_thumbnails.map_bounds(vars(roi_bbox) if hasattr(roi_bbox, '__dict__') else roi_bbox)
+    candidates = []
+    for item in products:
+        if not isinstance(item, dict):
+            continue
+        footprint = item.get('footprint')
+        sb = scene_thumbnails.scene_bounds(footprint)
+        if not sb:
+            continue
+        if source == 'cdse':
+            key = item.get('id') if cdse.thumbnail_path(item.get('id')) else None
+        else:
+            href = item.get('thumbnail_url')
+            key = href if (isinstance(href, str) and href.startswith(aws_stac._THUMBNAIL_ORIGIN)
+                           and aws_stac.thumbnail_url(href[len(aws_stac._THUMBNAIL_ORIGIN):]) == href) else None
+        if key:
+            candidates.append((item, key, footprint, sb))
+    if not candidates:
+        return products
+    rows = [(key, footprint, sb) for _, key, footprint, sb in candidates]
+    token = _provider_map_preview_snapshots.put(source, (rows, roi_geometry, roi_bounds))
+    has_roi = bool(roi_geometry is not None and roi_bounds is not None)
+    for index, (item, _, _, sb) in enumerate(candidates):
+        item['map_preview'] = {
+            'url': f'/api/provider/map-preview/{token}/{index}',
+            'bounds': roi_bounds if has_roi else sb,
+            'scene_bounds': sb,
+            'has_roi': has_roi,
+        }
+    return products
+
+
+def _serve_provider_map_preview(token: str, index: int, extent: str):
+    source = None
+    entry = None
+    for candidate_source in ('cdse', 'aws'):
+        try:
+            entry = _provider_map_preview_snapshots.get(token, candidate_source)
+            source = candidate_source
+            break
+        except KeyError:
+            continue
+    if entry is None:
+        raise HTTPException(404, 'Không tìm thấy ảnh xem trước trên bản đồ.')
+    rows, roi_geometry, roi_bounds = entry
+    if not 0 <= index < len(rows):
+        raise HTTPException(404, 'Không tìm thấy ảnh xem trước trên bản đồ.')
+    key, footprint, sb = rows[index]
+    if extent == 'scene' or roi_geometry is None or roi_bounds is None:
+        clip_geom, target_bounds = footprint, sb
+    else:
+        clip_geom, target_bounds = roi_geometry, roi_bounds
+    try:
+        raw = cdse._quicklook_bytes(key) if source == 'cdse' else aws_stac.fetch_thumbnail_bytes(key)
+        content = scene_thumbnails.render_quicklook_map_preview(raw, footprint, clip_geom, target_bounds)
+    except LookupError:
+        raise HTTPException(404, 'Nguồn này chưa có ảnh xem trước trên bản đồ.') from None
+    except Exception:
+        raise HTTPException(502, 'Không tải được ảnh xem trước trên bản đồ.') from None
+    return scene_thumbnails.response(content)
+
+
+@app.get('/api/provider/map-preview/{token}/{index}')
+async def provider_map_preview(token: str, index: int, extent: Literal['roi', 'scene'] = 'roi'):
+    return await scene_thumbnails.load(_serve_provider_map_preview, token, index, extent)
+
+
+def _attach_s1_map_previews(items, geometry, polarization):
+    if not geometry:
+        return items
+    candidates = [(item, scene_thumbnails.map_bounds(item['bbox'])) for item in items
+                  if item['orbit_pass'] and not item['composite'] and len(item['scenes']) == 1
+                  and item['scenes'][0]['scene_id'] == item['scene_id']]
+    candidates = [(item, bounds) for item, bounds in candidates if bounds is not None]
+    if not candidates:
+        return items
+    bands = imagery.S1_POLARIZATIONS[polarization]
+    rows = [(item['scene_id'], bounds, item.get('footprint')) for item, bounds in candidates]
+    token = _s1_map_preview_snapshots.put('s1gee', (rows, geometry, polarization))
+    for index, (item, bounds) in enumerate(candidates):
+        item['map_preview'] = {'url': f'/api/s1gee/map-preview/{token}/{index}',
+                               'bounds': bounds, 'bands': bands,
+                               'scene_bounds': scene_thumbnails.scene_bounds(item.get('footprint'))}
+    return items
+
+
+@lru_cache(maxsize=24)
+def _s1_map_preview_bytes(asset_id, geometry, bounds, polarization, band):
+    _ensure_ee()
+    return imagery.render_catalog_map_preview(asset_id, json.loads(geometry), dict(bounds),
+                                               dataset='s1gee', polarization=polarization, band=band)
+
+
+@app.get('/api/s1gee/map-preview/{token}/{index}')
+async def s1_map_preview(token: str, index: int, extent: Literal['roi', 'scene'] = 'roi',
+                         band: Literal['VV', 'VH', 'HH', 'HV'] | None = None):
+    try:
+        rows, geometry, polarization = _s1_map_preview_snapshots.get(token, 's1gee')
+        if not 0 <= index < len(rows):
+            raise IndexError
+        scene_id, bounds, footprint = rows[index]
+        if extent == 'scene':
+            geometry = footprint
+            bounds = scene_thumbnails.scene_bounds(geometry)
+            if not bounds:
+                raise LookupError
+    except LookupError:
+        raise HTTPException(404, 'Không tìm thấy ảnh xem trước Sentinel-1.') from None
+    available = imagery.S1_POLARIZATIONS[polarization]
+    band = band or available[0]
+    if band not in available:
+        raise HTTPException(422, 'Cảnh đã chọn không hỗ trợ băng xem trước này.')
+    try:
+        content = await scene_thumbnails.load(_s1_map_preview_bytes, f'{imagery.S1_COLLECTION}/{scene_id}',
+                                              json.dumps(geometry), tuple(bounds.items()), polarization, band)
+    except Exception:
+        raise HTTPException(502, 'Không tải được ảnh Sentinel-1 trên bản đồ.') from None
+    return scene_thumbnails.response(content)
+
+
+def _component_thumbnail_links(scenes, dataset, geometry, polarization='vvvh', *, s2_level=None):
     if not scenes or not geometry:
         return scenes
-    token = _component_thumbnail_snapshots.put(dataset, (scenes, geometry, polarization))
+    token = _component_thumbnail_snapshots.put(dataset, (scenes, geometry, polarization, s2_level))
     return [{**scene, 'thumbnail_url': f'/api/scene-components/{dataset}/{token}/thumbnail/{index}'}
             for index, scene in enumerate(scenes)]
 
 
-def _optical_scene_footprints(scenes, dataset):
+def _optical_scene_footprints(scenes, dataset, *, s2_level=None):
     try:
-        return imagery.source_scene_footprints(scenes, dataset)
+        return imagery.source_scene_footprints(scenes, dataset, **s2_level_options(s2_level))
     except Exception:
         return list(scenes)
 
@@ -796,20 +926,20 @@ def _optical_scene_footprints(scenes, dataset):
 @app.get('/api/scene-components/{dataset}/{token}/thumbnail/{index}')
 async def component_thumbnail(dataset: Literal['sentinel2', 'landsat', 's1gee'], token: str, index: int):
     try:
-        scenes, geometry, polarization = _component_thumbnail_snapshots.get(token, dataset)
+        scenes, geometry, polarization, s2_level = _component_thumbnail_snapshots.get(token, dataset)
         if not 0 <= index < len(scenes):
             raise IndexError
         scene_id = scenes[index]['scene_id']
         asset_id = (imagery.S1_COLLECTION + '/' + scene_id if dataset == 's1gee'
-                    else imagery._native_asset({'system:index': scene_id}, dataset))
+                    else imagery._native_asset({'system:index': scene_id}, dataset, s2_level))
     except (LookupError, ValueError):
         raise HTTPException(404, 'Thumbnail unavailable') from None
     return await scene_thumbnails.load(_serve_gee_thumbnail, asset_id, dataset, geometry, polarization)
 
 
-def _serve_cdse_thumbnail(product_id):
+def _serve_cdse_thumbnail(product_id, size=192):
     try:
-        media_type, content = cdse.scene_thumbnail(product_id)
+        media_type, content = cdse.scene_thumbnail(product_id, size)
     except LookupError:
         raise HTTPException(404, 'CDSE không có ảnh xem trước cho cảnh này.') from None
     except (OSError, ValueError):
@@ -818,8 +948,10 @@ def _serve_cdse_thumbnail(product_id):
 
 
 @app.get('/api/cdse/thumbnail/{product_id}')
-async def cdse_thumbnail(product_id: str):
-    return await scene_thumbnails.load(_serve_cdse_thumbnail, product_id)
+async def cdse_thumbnail(product_id: str, size: int = 192):
+    if size not in (192, 512):
+        raise HTTPException(422, 'size phải là 192 hoặc 512.')
+    return await scene_thumbnails.load(_serve_cdse_thumbnail, product_id, size)
 
 
 @app.post("/api/timeseries/jobs")
@@ -992,6 +1124,7 @@ def find_scene(req: SceneRequest) -> SceneResponse:
                 composite=True,
                 composite_method=req.composite_method,
                 platform=req.platform,
+                **s2_level_options(req.s2_level),
                 **mosaic_options,
                 **({'color_balance': True} if req.color_balance else {}),
             )
@@ -1008,6 +1141,7 @@ def find_scene(req: SceneRequest) -> SceneResponse:
                 roi=roi if req.selection_mode in ("rectangle",) or req.rotation_deg else None,
                 bbox=bbox if req.selection_mode == "rectangle" else None,
                 platform=req.platform,
+                **s2_level_options(req.s2_level),
                 **({'color_balance': True} if req.color_balance else {}),
                 **({'freeze_assets': True} if _frozen_download_supported(req.dataset, req.selection_mode) else {}),
                 **({'composite_method': req.composite_method, **mosaic_options} if mosaic_options else {}),
@@ -1041,7 +1175,8 @@ def find_scene(req: SceneRequest) -> SceneResponse:
     bbox_dict = _bbox_dict(bbox)
 
     if req.dataset == "sentinel2":
-        bands = s2_export_bands(req.s2_auxiliary_bands, s2_band_preset=req.s2_band_preset)
+        bands = s2_export_bands(req.s2_auxiliary_bands, s2_band_preset=req.s2_band_preset,
+                               s2_level=req.s2_level)
     elif req.dataset == "nicfi":
         bands = ["B", "G", "R", "N"]
     elif req.dataset == "dynamic_world":
@@ -1106,12 +1241,15 @@ def find_scene(req: SceneRequest) -> SceneResponse:
         download_params += '&s2_auxiliary_bands=' + ','.join(req.s2_auxiliary_bands)
     if req.s2_band_preset is not None:
         download_params += f'&s2_band_preset={req.s2_band_preset}'
+    if req.s2_level is not None:
+        download_params += f'&s2_level={req.s2_level}'
 
     if req.color_balance and not mosaic_options:
         key = _color_snapshot_key(req.dataset, req.start_date, req.end_date, req.selection_mode,
             bbox, province, req.rotation_deg, platform=req.platform, lon=req.lon, lat=req.lat,
             radius_m=req.radius_m, center_lon=req.center_lon, center_lat=req.center_lat,
-            width_m=req.width_m, height_m=req.height_m, s2_band_preset=req.s2_band_preset)
+            width_m=req.width_m, height_m=req.height_m, s2_band_preset=req.s2_band_preset,
+            s2_level=req.s2_level)
         token = _color_snapshots.put(key, scene)
         download_params += f'&color_balance=true&color_snapshot={token}'
     elif req.color_balance:
@@ -1123,7 +1261,8 @@ def find_scene(req: SceneRequest) -> SceneResponse:
         base = _color_snapshot_key(req.dataset, req.start_date, req.end_date, req.selection_mode,
             bbox, province, req.rotation_deg, platform=req.platform, lon=req.lon, lat=req.lat,
             radius_m=req.radius_m, center_lon=req.center_lon, center_lat=req.center_lat,
-            width_m=req.width_m, height_m=req.height_m, s2_band_preset=req.s2_band_preset)
+            width_m=req.width_m, height_m=req.height_m, s2_band_preset=req.s2_band_preset,
+            s2_level=req.s2_level)
         key = _mosaic_snapshot_key(base, req.composite_method, req.scene_grouping,
                                   req.max_scene_span_days, req.mosaic_mask_clouds, req.color_balance,
                                   req.merge_scenes and req.selection_mode in ('point', 'rectangle'))
@@ -1132,7 +1271,7 @@ def find_scene(req: SceneRequest) -> SceneResponse:
     if selection_token:
         download_params += f'&selection_token={selection_token}'
 
-    sources = _optical_scene_footprints(scene.scenes, req.dataset)
+    sources = _optical_scene_footprints(scene.scenes, req.dataset, **s2_level_options(req.s2_level))
     footprint = source_footprint(sources)
     if footprint is None and not sources:
         try:
@@ -1209,6 +1348,7 @@ def plan_composite(req: SceneRequest) -> dict:
         plan = measure_call("composite_plan", composite_plan,
             req.dataset, roi, req.start_date, end_exclusive, req.composite_method,
             platform=req.platform,
+            **s2_level_options(req.s2_level),
             **_mosaic_options(req.scene_grouping, req.max_scene_span_days, req.mosaic_mask_clouds, req.composite_method, req.dataset),
         )
     except Exception as exc:
@@ -1217,9 +1357,10 @@ def plan_composite(req: SceneRequest) -> dict:
         raise HTTPException(404, f"Không có ảnh Sentinel-2{req.platform} trong khoảng thời gian/vùng đã chọn."
                             if req.platform is not None else "No image found for this selection/date range")
     if plan.get('scenes'):
-        scenes = _optical_scene_footprints(plan['scenes'], req.dataset)
-        plan = {**plan, 'scenes': _component_thumbnail_links(scenes, req.dataset, getattr(_province, 'geometry', None))}
-    return plan
+        scenes = _optical_scene_footprints(plan['scenes'], req.dataset, **s2_level_options(req.s2_level))
+        plan = {**plan, 'scenes': _component_thumbnail_links(scenes, req.dataset, getattr(_province, 'geometry', None),
+                                                             **s2_level_options(req.s2_level))}
+    return {**plan, **s2_level_options(req.s2_level)}
 
 
 @app.get("/api/download/{dataset}")
@@ -1247,6 +1388,7 @@ def download(
     platform: str | None = None,
     s2_auxiliary_bands: str | None = None,
     s2_band_preset: S2BandPreset | None = None,
+    s2_level: S2Level | None = None,
     color_balance: bool = False,
     color_snapshot: str | None = None,
     selection_token: str | None = None,
@@ -1266,11 +1408,7 @@ def download(
             raise ValueError('Invalid mosaic snapshot')
         if color_snapshot and (not color_balance or len(color_snapshot) > 128):
             raise ValueError('color_snapshot requires color_balance=true and a valid snapshot token')
-        if auxiliary_bands is not None:
-            if dataset != 'sentinel2':
-                raise ValueError('s2_auxiliary_bands requires dataset=sentinel2')
-            s2_export_bands(auxiliary_bands)
-        _validate_s2_band_preset(dataset, s2_band_preset, auxiliary_bands)
+        _validate_s2_options(dataset, s2_band_preset, auxiliary_bands, s2_level)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     measure_download('provider_readiness', _ensure_ee)
@@ -1307,7 +1445,7 @@ def download(
             radius_m=radius_m, province_id=province_id, commune_id=commune_id,
             merge_scenes=merge_scenes, composite_method=composite_method,
             rotation_deg=rotation_deg, platform=platform, s2_auxiliary_bands=auxiliary_bands,
-            s2_band_preset=s2_band_preset,
+            s2_band_preset=s2_band_preset, s2_level=s2_level,
             color_balance=color_balance, scene_grouping=scene_grouping,
             max_scene_span_days=max_scene_span_days, mosaic_mask_clouds=mosaic_mask_clouds)
         try:
@@ -1322,7 +1460,7 @@ def download(
         base = _color_snapshot_key(dataset, start_date, end_date, selection_mode, bbox, province,
             rotation_deg, platform=platform, lon=lon, lat=lat, radius_m=radius_m,
             center_lon=center_lon, center_lat=center_lat, width_m=width_m, height_m=height_m,
-            s2_band_preset=s2_band_preset)
+            s2_band_preset=s2_band_preset, s2_level=s2_level)
         key = _mosaic_snapshot_key(base, composite_method, scene_grouping, max_scene_span_days,
                                   mosaic_mask_clouds, color_balance, merge_scenes and selection_mode in ('point', 'rectangle'))
         try:
@@ -1335,7 +1473,7 @@ def download(
         key = _color_snapshot_key(dataset, start_date, end_date, selection_mode, bbox, province,
             rotation_deg, platform=platform, lon=lon, lat=lat, radius_m=radius_m,
             center_lon=center_lon, center_lat=center_lat, width_m=width_m, height_m=height_m,
-            s2_band_preset=s2_band_preset)
+            s2_band_preset=s2_band_preset, s2_level=s2_level)
         try:
             scene = _color_snapshots.get(color_snapshot, key)
         except LookupError as exc:
@@ -1353,6 +1491,7 @@ def download(
             composite=True,
             composite_method=composite_method,
             platform=platform,
+            **s2_level_options(s2_level),
             **mosaic_options,
             **({'color_balance': True} if color_balance else {}),
         )
@@ -1369,6 +1508,7 @@ def download(
             roi=roi if selection_mode == "rectangle" or rotation_deg % 360 else None,
             bbox=bbox if selection_mode == "rectangle" else None,
             platform=platform,
+            **s2_level_options(s2_level),
             **({'color_balance': True} if color_balance else {}),
             **({'composite_method': composite_method, **mosaic_options} if mosaic_options else {}),
         )
@@ -1411,6 +1551,7 @@ def download(
         else None,
         **({'s2_auxiliary_bands': auxiliary_bands} if auxiliary_bands is not None else {}),
         **({'s2_band_preset': s2_band_preset} if s2_band_preset is not None else {}),
+        **s2_level_options(s2_level),
     )
 
     if province is not None:
@@ -1421,21 +1562,16 @@ def download(
         )
         fname = f"{dataset}_{province.id}_{start_date}_{end_date}_{method_tag}.tif"
     else:
-        fname = f"{dataset}_{scene.scene_id}_{scene.date}.tif"
-    if output_grid:
-        if rectangle is not None:
-            fname = (
-                f"{Path(fname).stem}_rect{rectangle.center_lon:.5f}_{rectangle.center_lat:.5f}"
-                f"_w{rectangle.width_m:g}_h{rectangle.height_m:g}_a{rectangle.rotation_deg:g}.tif"
-            )
-        else:
-            fname = f"{Path(fname).stem}_pt{lon:.5f}_{lat:.5f}_r{radius_m:g}_a{rotation_deg % 360:g}.tif"
+        tag = rectangle_tag(rectangle) if rectangle else point_tag(lon, lat, radius_m, rotation_deg)
+        fname = f"{dataset}_{scene.scene_id}_{scene.date}_{tag}.tif"
     out = _DOWNLOADS_DIR / f"{uuid.uuid4().hex}.tif"
     if color_balance:
         fname = f'{Path(fname).stem}_balanced.tif'
     if mosaic_options:
         suffix = ('masked' if mosaic_mask_clouds else 'unmasked') if composite_method == 'mosaic' else 'raw'
         fname = f'{Path(fname).stem}_{suffix}_{scene_grouping}.tif'
+    if s2_level == 'l1c':
+        fname = f'{Path(fname).stem}_l1c.tif'
     if s2_band_preset == 'rgbnir':
         fname = f'{Path(fname).stem}_rgbnir.tif'
     if optimized:
@@ -1682,14 +1818,15 @@ def find_s1_scene(req: S1SceneRequest):
                 item['scenes'] = [by_id[source['scene_id']] for source in item['scenes']]
                 if not item['composite']:
                     item['preview_url'] = item['scenes'][0].get('thumbnail_url')
-        return {'results': items, 'roi_geometry': geometry}
+        return {'results': _attach_s1_map_previews(items, geometry, req.polarization), 'roi_geometry': geometry}
     try:
         if req.group_by_orbit:
             by_orbit = search_s1_by_orbit(roi, req.start_date, end_exclusive, req.polarization,
                                          req.merge_scenes, req.platform)
             if by_orbit:
-                return {'results': [_s1_scene_response(req, result, roi, bbox, province, orbit_pass)
-                                    for orbit_pass, result in by_orbit.items()]}
+                items = [_s1_scene_response(req, result, roi, bbox, province, orbit_pass)
+                         for orbit_pass, result in by_orbit.items()]
+                return {'results': _attach_s1_map_previews(items, items[0]['roi_geometry'], req.polarization)}
             scene = None
         elif province is not None:
             scene = best_s1_scene_for_roi(
@@ -1997,16 +2134,9 @@ def s1gee_download(
         fname = f"{scene.scene_id}_{polarization}.tif"
     if province is not None:
         fname = f"{Path(fname).stem}_{selection_mode}_{province.id}.tif"
-    elif not output_grid:
-        fname = f"{Path(fname).stem}_pt{lon:.5f}_{lat:.5f}_r{radius_m:g}.tif"
-    if output_grid:
-        if rectangle is not None:
-            fname = (
-                f"{Path(fname).stem}_rect{rectangle.center_lon:.5f}_{rectangle.center_lat:.5f}"
-                f"_w{rectangle.width_m:g}_h{rectangle.height_m:g}_a{rectangle.rotation_deg:g}.tif"
-            )
-        else:
-            fname = f"{Path(fname).stem}_pt{lon:.5f}_{lat:.5f}_r{radius_m:g}_a{rotation_deg % 360:g}.tif"
+    else:
+        tag = rectangle_tag(rectangle) if rectangle else point_tag(lon, lat, radius_m, rotation_deg)
+        fname = f"{Path(fname).stem}_{tag}.tif"
     out = _DOWNLOADS_DIR / f"{uuid.uuid4().hex}.tif"
     raw = out.with_suffix(".source.tif") if output_grid else out
     try:
@@ -2106,6 +2236,13 @@ def _safe_zip_name(filename: str | None, product_id: str) -> str:
     return f"S1_{product_id}.zip"
 
 
+def _validate_query_platform(dataset: str, platform: str | None) -> str | None:
+    try:
+        return validate_platform(dataset, platform)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.get("/api/s1/scenes")
 def s1_scenes(
     lon: float,
@@ -2113,21 +2250,53 @@ def s1_scenes(
     start_date: str,
     end_date: str,
     limit: int = 20,
+    platform: str | None = None,
+    radius_m: float = 0.0,
+    rotation_deg: float = 0.0,
 ):
     """Search Sentinel-1 IW GRD products on CDSE catalogue (public, no auth)."""
     _validate_date_range(start_date, end_date)
     _validate_point(lon, lat)
     _validate_limit(limit, 1, 200)
+    platform = _validate_query_platform("s1", platform)
     try:
-        products = search_s1(lon, lat, start_date, end_date, max_results=limit)
+        products = search_s1(lon, lat, start_date, end_date, max_results=limit, platform=platform)
     except Exception as exc:
         raise HTTPException(502, f"CDSE catalogue query failed: {exc}") from exc
     if not products:
+        name = platform_label("s1", platform) or "Sentinel-1"
         raise HTTPException(
             404,
-            "Không tìm thấy ảnh Sentinel-1 nào trong khoảng ngày này.",
+            f"Không tìm thấy ảnh {name} nào trong khoảng ngày này.",
         )
+    roi_geom, envelope = _optional_point_roi(lon, lat, radius_m, rotation_deg)
+    _attach_provider_map_previews(products, "cdse", roi_geom, envelope)
     return {"count": len(products), "products": products}
+
+
+@app.get("/api/s1/raw/scenes")
+def s1_raw_scenes(
+    lon: float,
+    lat: float,
+    start_date: str,
+    end_date: str,
+    limit: int = 50,
+    platform: str | None = None,
+    radius_m: float = 0.0,
+    rotation_deg: float = 0.0,
+):
+    """Search online Sentinel-1 IW Level-0 products covering a point."""
+    _validate_date_range(start_date, end_date)
+    _validate_point(lon, lat)
+    _validate_limit(limit, 1, 200)
+    platform = _validate_query_platform("s1raw", platform)
+    try:
+        products = search_s1_raw(lon, lat, start_date, end_date, max_results=limit, platform=platform)
+    except Exception as exc:
+        raise HTTPException(502, f"CDSE catalogue query failed: {exc}") from exc
+    roi_geom, envelope = _optional_point_roi(lon, lat, radius_m, rotation_deg)
+    _attach_provider_map_previews(products, "cdse", roi_geom, envelope)
+    return {"product_type": "RAW", "count": len(products), "products": products}
 
 
 @app.get("/api/s1/slc/scenes")
@@ -2137,6 +2306,9 @@ def s1_slc_scenes(
     start_date: str,
     end_date: str,
     limit: int = 50,
+    platform: str | None = None,
+    radius_m: float = 0.0,
+    rotation_deg: float = 0.0,
 ):
     """Search Sentinel-1 IW SLC products (InSAR-ready) on CDSE catalogue.
 
@@ -2146,16 +2318,51 @@ def s1_slc_scenes(
     _validate_date_range(start_date, end_date)
     _validate_point(lon, lat)
     _validate_limit(limit, 1, 200)
+    platform = _validate_query_platform("s1slc", platform)
     try:
-        products = search_s1_slc(lon, lat, start_date, end_date, max_results=limit)
+        products = search_s1_slc(lon, lat, start_date, end_date, max_results=limit, platform=platform)
     except Exception as exc:
         raise HTTPException(502, f"CDSE catalogue query failed: {exc}") from exc
     if not products:
+        name = platform_label("s1slc", platform) or "Sentinel-1"
         raise HTTPException(
             404,
-            "Không tìm thấy ảnh Sentinel-1 SLC nào trong khoảng ngày này.",
+            f"Không tìm thấy ảnh {name} SLC nào trong khoảng ngày này.",
         )
+    roi_geom, envelope = _optional_point_roi(lon, lat, radius_m, rotation_deg)
+    _attach_provider_map_previews(products, "cdse", roi_geom, envelope)
     return {"product_type": "SLC", "count": len(products), "products": products}
+
+
+@app.get("/api/s1/ocn/scenes")
+def s1_ocn_scenes(
+    lon: float,
+    lat: float,
+    start_date: str,
+    end_date: str,
+    limit: int = 50,
+    platform: str | None = None,
+    radius_m: float = 0.0,
+    rotation_deg: float = 0.0,
+):
+    """Search Sentinel-1 Level-2 OCN (Ocean) products on CDSE catalogue."""
+    _validate_date_range(start_date, end_date)
+    _validate_point(lon, lat)
+    _validate_limit(limit, 1, 200)
+    platform = _validate_query_platform("s1ocn", platform)
+    try:
+        products = search_s1_ocn(lon, lat, start_date, end_date, max_results=limit, platform=platform)
+    except Exception as exc:
+        raise HTTPException(502, f"CDSE catalogue query failed: {exc}") from exc
+    if not products:
+        name = platform_label("s1ocn", platform) or "Sentinel-1"
+        raise HTTPException(
+            404,
+            f"Không tìm thấy sản phẩm {name} Level-2 OCN nào trong khoảng ngày này.",
+        )
+    roi_geom, envelope = _optional_point_roi(lon, lat, radius_m, rotation_deg)
+    _attach_provider_map_previews(products, "cdse", roi_geom, envelope)
+    return {"product_type": "OCN", "count": len(products), "products": products}
 
 
 @app.get("/api/s1/pairs")
@@ -2169,6 +2376,9 @@ def s1_pairs(
     max_pairs: int = 20,
     track: int | None = None,
     orbit_direction: str | None = None,
+    platform: str | None = None,
+    radius_m: float = 0.0,
+    rotation_deg: float = 0.0,
 ):
     """Gợi ý cặp Sentinel-1 SLC cho InSAR tại vị trí (lon, lat).
 
@@ -2180,6 +2390,7 @@ def s1_pairs(
     _validate_point(lon, lat)
     _validate_days_range(min_days, max_days)
     _validate_limit(max_pairs, 1, 100, name="max_pairs")
+    platform = _validate_query_platform("s1slc", platform)
     if orbit_direction is not None and orbit_direction.upper() not in (
         "ASCENDING",
         "DESCENDING",
@@ -2188,15 +2399,18 @@ def s1_pairs(
 
     # Lấy pool SLC đủ lớn rồi ghép cặp phía client/trong build_pairs
     try:
-        products = search_s1_slc(lon, lat, start_date, end_date, max_results=200)
+        products = search_s1_slc(lon, lat, start_date, end_date, max_results=200, platform=platform)
     except Exception as exc:
         raise HTTPException(502, f"CDSE catalogue query failed: {exc}") from exc
     if not products:
+        name = platform_label("s1slc", platform) or "Sentinel-1"
         raise HTTPException(
             404,
-            "Không tìm thấy ảnh Sentinel-1 SLC nào trong khoảng ngày này.",
+            f"Không tìm thấy ảnh {name} SLC nào trong khoảng ngày này.",
         )
 
+    roi_geom, envelope = _optional_point_roi(lon, lat, radius_m, rotation_deg)
+    _attach_provider_map_previews(products, "cdse", roi_geom, envelope)
     pairs = build_pairs(
         products,
         min_days=min_days,
@@ -2261,7 +2475,7 @@ def _ensure_cdse_creds() -> None:
 
 @app.get("/api/s1/s3/download")
 def s1_s3_download(product_id: str, filename: str | None = None):
-    """Stream product S1 (SLC/GRD) dạng ZIP — tải qua S3 eodata theo chunk.
+    """Stream product S1 (RAW/SLC/GRD) dạng ZIP — tải qua S3 eodata theo chunk.
 
     Vượt giới hạn proxy công ty (300 MB/response): server tải TỪNG object
     của product .SAFE trên S3, mỗi object chia chunk 250 MB (HTTP Range),
@@ -2310,7 +2524,7 @@ def _s3_zip_response(product_id: str, filename: str | None = None):
 
     # Tên product .SAFE từ S3Path làm gốc tên ZIP
     safe_root = s3_path.rstrip("/").rsplit("/", 1)[-1]
-    if not safe_root.endswith(".SAFE"):
+    if not safe_root.endswith((".SAFE", ".SEN3")):
         safe_root = safe_root + ".SAFE"
     zip_name = _safe_zip_name(filename, product_id)
 
@@ -2514,7 +2728,7 @@ def _s1_crop_impl(product_ids: list[str], province, scale_m: float):
     m = _re.search(r"_(\d{8})T(\d{6})", safe_root)
     date_tag = (m.group(1) + "T" + m.group(2)) if m else first_pid[:8]
     pol_tag = "".join(p.upper() for p in pols)
-    region_tag = _rectangle_tag(rectangle) if rectangle is not None else province.id
+    region_tag = rectangle_tag(rectangle) if rectangle is not None else province.id
     if len(product_ids) == 1:
         fname = f"s1grd_{date_tag}_{region_tag}_{pol_tag}_{first_pid[:8]}.tif"
     else:
@@ -2690,10 +2904,12 @@ def province_scenes(
     end_date: str,
     cloud_max: float | None = None,
     product_type: str = "OL_2_LFR",
+    platform: str | None = None,
+    s2_level: S2Level = "l2a",
 ):
     """Liệt kê mọi scene phủ một tỉnh, nhóm theo tile (S2) hoặc theo ngày.
 
-    Dùng cho các dataset tải scene gốc (s1/s1slc/s2/s2aws/s3): khi chọn tỉnh,
+    Dùng cho các dataset tải scene gốc (s1/s1slc/s1ocn/s1raw/s2/s2aws/s3): khi chọn tỉnh,
     người dùng cần biết tỉnh đó nằm trên bao nhiêu tile/swath và tải từng
     scene cần thiết thay vì bị chặn như trước.
     """
@@ -2704,29 +2920,49 @@ def province_scenes(
         raise HTTPException(503, f"Administrative boundaries unavailable: {exc}") from exc
     if province is None:
         raise HTTPException(404, f"Province not found: {province_id}")
-    if dataset not in ("s1", "s1slc", "s2", "s2aws", "s3"):
-        raise HTTPException(400, "dataset must be one of s1, s1slc, s2, s2aws, s3")
+    if dataset not in ("s1", "s1slc", "s1ocn", "s1raw", "s2", "s2aws", "s3"):
+        raise HTTPException(400, "dataset must be one of s1, s1slc, s1ocn, s1raw, s2, s2aws, s3")
+    platform = _validate_query_platform(dataset, platform)
 
     bbox = (province.bbox.west, province.bbox.south, province.bbox.east, province.bbox.north)
     try:
         if dataset == "s2":
-            products = search_s2_area(bbox, start_date, end_date, cloud_max=cloud_max)
+            products = search_s2_area(
+                bbox, start_date, end_date, cloud_max=cloud_max, platform=platform, s2_level=s2_level
+            )
         elif dataset == "s2aws":
             products = aws_search_s2_l2a_bbox(
-                bbox, start_date, end_date, cloud_max=cloud_max
+                bbox, start_date, end_date, cloud_max=cloud_max, platform=platform, s2_level=s2_level
             )
         elif dataset == "s1":
-            products = search_s1_area(bbox, start_date, end_date, product_kind="GRD")
+            products = search_s1_area(bbox, start_date, end_date, product_kind="GRD", platform=platform)
         elif dataset == "s1slc":
-            products = search_s1_area(bbox, start_date, end_date, product_kind="SLC")
+            products = search_s1_area(bbox, start_date, end_date, product_kind="SLC", platform=platform)
+        elif dataset == "s1ocn":
+            products = search_s1_area(bbox, start_date, end_date, product_kind="OCN", platform=platform)
+        elif dataset == "s1raw":
+            from shapely.geometry import shape
+            from shapely.prepared import prep
+
+            products = search_s1_area(bbox, start_date, end_date, product_kind="RAW", platform=platform)
+            boundary = prep(shape(province.geometry))
+            products = [p for p in products
+                        if p.get("footprint") and boundary.intersects(shape(p["footprint"]))]
         else:
             products = search_s3_area(
-                bbox, start_date, end_date, product_type=product_type
+                bbox, start_date, end_date, product_type=product_type, platform=platform
             )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(502, f"Catalogue query failed: {exc}") from exc
+
+    _attach_provider_map_previews(
+        products,
+        "aws" if dataset == "s2aws" else "cdse",
+        province.geometry,
+        province.bbox,
+    )
 
     # Nhóm "pass khử mây": mỗi pass là một tập tile có ngày quay gần nhau
     # (trong ngưỡng _PASS_DAY_TOLERANCE ngày) — một pass phủ (gần) đủ tỉnh.
@@ -2754,7 +2990,7 @@ def province_scenes(
                 }
             )
 
-    return {
+    result = {
         "province_id": province.id,
         "province_name": province.name,
         "dataset": dataset,
@@ -2763,6 +2999,9 @@ def province_scenes(
         "group_count": len(groups),
         "groups": groups,
     }
+    if dataset in ("s2", "s2aws"):
+        result["s2_level"] = s2_level
+    return result
 
 
 # Ngưỡng coi 2 ngày "cùng pass": các tile phủ cùng một tỉnh thường quay
@@ -2884,11 +3123,13 @@ def s2_scenes(
     source: str = "cdse",
     radius_m: float = 0.0,
     rotation_deg: float = 0.0,
+    platform: str | None = None,
+    s2_level: S2Level = "l2a",
 ):
-    """Search Sentinel-2 L2A products (surface reflectance).
+    """Search Sentinel-2 L2A or L1C products.
 
     source='cdse': CDSE OData catalogue — full archive, cần auth khi tải.
-    source='aws': AWS Earth Search STAC — COG per-band, tải không cần auth.
+    source='aws': AWS Earth Search STAC — per-band, tải không cần auth.
     """
     _validate_date_range(start_date, end_date)
     _validate_point(lon, lat)
@@ -2897,6 +3138,7 @@ def s2_scenes(
         raise HTTPException(400, "cloud_max phải trong khoảng 0-100")
     if source not in ("cdse", "aws"):
         raise HTTPException(400, "source phải là 'cdse' hoặc 'aws'")
+    platform = _validate_query_platform("s2aws" if source == "aws" else "s2", platform)
 
     _s2_output_grid(lon, lat, radius_m, rotation_deg, None)
     geometry, envelope = point_roi(lon, lat, radius_m, rotation_deg) if radius_m > 0 else (None, None)
@@ -2904,27 +3146,35 @@ def s2_scenes(
         if envelope is not None and rotation_deg % 360:
             bounds = (envelope.west, envelope.south, envelope.east, envelope.north)
             if source == "aws":
-                products = aws_search_s2_l2a_bbox(bounds, start_date, end_date,
-                                                   max_results=limit, cloud_max=cloud_max)
+                products = aws_search_s2_l2a_bbox(
+                    bounds, start_date, end_date,
+                    max_results=limit, cloud_max=cloud_max, platform=platform, s2_level=s2_level,
+                )
             else:
-                products = search_s2_area(bounds, start_date, end_date,
-                                          max_results=limit, cloud_max=cloud_max)
+                products = search_s2_area(
+                    bounds, start_date, end_date,
+                    max_results=limit, cloud_max=cloud_max, platform=platform, s2_level=s2_level,
+                )
         elif source == "aws":
             products = aws_search_s2_l2a(
-                lon, lat, start_date, end_date, max_results=limit, cloud_max=cloud_max
+                lon, lat, start_date, end_date,
+                max_results=limit, cloud_max=cloud_max, platform=platform, s2_level=s2_level,
             )
         else:
             products = search_s2(
-                lon, lat, start_date, end_date, max_results=limit, cloud_max=cloud_max
+                lon, lat, start_date, end_date,
+                max_results=limit, cloud_max=cloud_max, platform=platform, s2_level=s2_level,
             )
     except Exception as exc:
         raise HTTPException(502, f"Catalogue query failed ({source}): {exc}") from exc
     if not products:
+        name = platform_label("s2", platform) or "Sentinel-2"
         raise HTTPException(
             404,
-            "Không tìm thấy ảnh Sentinel-2 L2A nào trong khoảng ngày này.",
+            f"Không tìm thấy ảnh {name} {s2_level.upper()} nào trong khoảng ngày này.",
         )
-    result = {"source": source, "count": len(products), "products": products}
+    _attach_provider_map_previews(products, source, geometry, envelope)
+    result = {"source": source, "s2_level": s2_level, "count": len(products), "products": products}
     if geometry is not None:
         result.update(roi_geometry=geometry, bbox=vars(envelope), rotation_deg=rotation_deg % 360)
     return result
@@ -2938,6 +3188,9 @@ def s3_scenes(
     end_date: str,
     product_type: str = "OL_2_LFR",
     limit: int = 20,
+    platform: str | None = None,
+    radius_m: float = 0.0,
+    rotation_deg: float = 0.0,
 ):
     """Search Sentinel-3 products trên CDSE catalogue (public, no auth).
 
@@ -2947,19 +3200,23 @@ def s3_scenes(
     _validate_date_range(start_date, end_date)
     _validate_point(lon, lat)
     _validate_limit(limit, 1, 200)
+    platform = _validate_query_platform("s3", platform)
     try:
         products = search_s3(
-            lon, lat, start_date, end_date, product_type=product_type, max_results=limit
+            lon, lat, start_date, end_date, product_type=product_type, max_results=limit, platform=platform
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(502, f"CDSE catalogue query failed: {exc}") from exc
     if not products:
+        name = platform_label("s3", platform) or "Sentinel-3"
         raise HTTPException(
             404,
-            "Không tìm thấy ảnh Sentinel-3 nào trong khoảng ngày này.",
+            f"Không tìm thấy ảnh {name} nào trong khoảng ngày này.",
         )
+    roi_geom, envelope = _optional_point_roi(lon, lat, radius_m, rotation_deg)
+    _attach_provider_map_previews(products, "cdse", roi_geom, envelope)
     return {"product_type": product_type, "count": len(products), "products": products}
 
 
@@ -3027,11 +3284,6 @@ def _s2_rectangle_selection(selection_mode, center_lon, center_lat, width_m, hei
     return None
 
 
-def _rectangle_tag(rectangle):
-    return (f'rect{rectangle.center_lon:.5f}_{rectangle.center_lat:.5f}'
-            f'_w{rectangle.width_m:g}_h{rectangle.height_m:g}_a{rectangle.rotation_deg:g}')
-
-
 @app.get("/api/s2/bands")
 def s2_bands(
     product_id: str,
@@ -3086,8 +3338,7 @@ def s2_bands(
     except Exception as exc:
         raise HTTPException(502, f"CDSE Nodes query failed: {exc}") from exc
 
-    # Tìm band trong resolution ưu tiên 10m → 20m → 60m; tên file khớp
-    # hậu tố resolution của folder (R10m → "_B02_10m.jp2", R60m → "_SCL_60m.jp2")
+    # Tìm band trong resolution ưu tiên 10m → 20m → 60m (L2A), sau đó IMG_DATA trực tiếp (L1C)
     picks: list[tuple[str, str]] = []  # (resolution, filename)
     for b in wanted:
         found = None
@@ -3100,6 +3351,12 @@ def s2_bands(
             if found:
                 break
         if found is None:
+            l1c_suffix = f"_{b}.jp2"
+            for entry in info["resolutions"].get("IMG_DATA", []):
+                if entry["name"].endswith(l1c_suffix):
+                    found = ("IMG_DATA", entry["name"])
+                    break
+        if found is None:
             raise HTTPException(404, f"Band {b} không có trong product")
         picks.append(found)
 
@@ -3109,7 +3366,7 @@ def s2_bands(
     if rectangle is not None:
         pb = rectangle.bbox
         crop_bbox = (pb.west, pb.south, pb.east, pb.north)
-        tag = _rectangle_tag(rectangle)
+        tag = rectangle_tag(rectangle)
     elif province_id or commune_id:
         try:
             province = get_commune(commune_id) if commune_id else get_province(province_id)
@@ -3123,8 +3380,7 @@ def s2_bands(
     elif lon is not None and lat is not None and radius_m > 0:
         _, pb = point_roi(lon, lat, radius_m, rotation_deg)
         crop_bbox = (pb.west, pb.south, pb.east, pb.north)
-        tag = (f"pt{lon:.5f}_{lat:.5f}_r{radius_m:g}_a{rotation_deg % 360:g}"
-               if output_grid else f"pt{lon:.3f}_{lat:.3f}_r{int(radius_m)}")
+        tag = point_tag(lon, lat, radius_m, rotation_deg)
 
     # Tên từ product (scene id ngắn) — tile + date lấy từ tên .SAFE
     safe = info["safe"]
@@ -3277,8 +3533,9 @@ def s2_aws_download(
     center_lat: float | None = None,
     width_m: float | None = None,
     height_m: float | None = None,
+    s2_level: S2Level | None = None,
 ):
-    """Tải GeoTIFF đa lớp (tất cả band COG) của một item S2 L2A từ AWS.
+    """Tải GeoTIFF đa lớp (tất cả band) của một item S2 L2A hoặc L1C từ AWS.
 
     Không cần auth. Ba chế độ chọn vùng:
     - province_id: đọc phần tile GIAO với bbox của tỉnh (chế độ nhóm scene
@@ -3296,7 +3553,7 @@ def s2_aws_download(
     output_grid = (rectangle.output_grid(S2_SCALE) if rectangle else
                    _s2_output_grid(lon, lat, radius_m, rotation_deg, province_id or commune_id))
     try:
-        product = aws_get_item(product_id)
+        product = aws_get_item(product_id, s2_level=s2_level)
     except Exception as exc:
         raise HTTPException(502, f"AWS STAC query failed: {exc}") from exc
     if product is None or not product.get("assets"):
@@ -3306,12 +3563,13 @@ def s2_aws_download(
     date = product.get("date") or "date"
     # Tên đầy đủ: sentinel2_tile_date_ID.tif — ID đảm bảo không trùng
     fname = f"sentinel2_{tile}_{date}_{product_id[:60]}.tif"
-    out = _DOWNLOADS_DIR / fname
+    tag = None
 
     try:
         if rectangle is not None:
             pb = rectangle.bbox
             bbox = (pb.west, pb.south, pb.east, pb.north)
+            tag = rectangle_tag(rectangle)
         elif province_id or commune_id:
             # Chế độ tỉnh: window = giao (tile ∩ bbox tỉnh)
             try:
@@ -3326,17 +3584,15 @@ def s2_aws_download(
             bbox = (pb.west, pb.south, pb.east, pb.north)
             # Ghi rõ nguồn vùng trong tên file
             fname = f"sentinel2_{tile}_{date}_{province.id}_{product_id[:48]}.tif"
-            out = _DOWNLOADS_DIR / fname
         elif lon is not None and lat is not None and radius_m > 0:
             _, pb = point_roi(lon, lat, radius_m, rotation_deg)
             bbox = (pb.west, pb.south, pb.east, pb.north)
+            tag = point_tag(lon, lat, radius_m, rotation_deg)
         else:
             bbox = None
-        if output_grid:
-            tag = (_rectangle_tag(rectangle) if rectangle else
-                   f'pt{lon:.5f}_{lat:.5f}_r{radius_m:g}_a{rotation_deg % 360:g}')
+        if tag is not None:
             fname = f"{Path(fname).stem}_{tag}.tif"
-            out = _DOWNLOADS_DIR / f"{uuid.uuid4().hex}_{fname}"
+        out = _DOWNLOADS_DIR / (f"{uuid.uuid4().hex}_{fname}" if tag is not None else fname)
         aws_merge_all_bands(product["assets"], out, bbox,
                             **({"output_grid": output_grid} if output_grid else {}))
     except ValueError as exc:
@@ -3358,14 +3614,15 @@ def s2_aws_province_mosaic(
     start_date: str,
     end_date: str,
     cloud_max: float | None = None,
+    s2_level: S2Level = "l2a",
 ):
-    """Ghép các tile S2 L2A COG (AWS) thành 1 GeoTIFF cắt đúng biên tỉnh.
+    """Ghép các tile S2 L2A hoặc L1C (AWS) thành 1 GeoTIFF cắt đúng biên tỉnh.
 
     Tương tự option "Sentinel-2 SR (mosaic)" của GEE: mỗi MGRS tile phủ
     tỉnh chọn 1 scene ít mây nhất (theo eo:cloud_cover của STAC), đọc
-    windowed vùng tile ∩ bbox tỉnh, mask pixel mây theo SCL, mosaic các
+    windowed vùng tile ∩ bbox tỉnh, mask pixel mây theo SCL (nếu có), mosaic các
     tile về cùng lưới UTM 10 m rồi cắt theo polygon tỉnh. Không cần auth,
-    không qua GEE. Band: B02, B03, B04, B08, SCL (SR harmonize float32).
+    không qua GEE.
     """
     _validate_date_range(start_date, end_date)
     try:
@@ -3381,14 +3638,14 @@ def s2_aws_province_mosaic(
     bbox = (pb.west, pb.south, pb.east, pb.north)
     try:
         products = aws_search_s2_l2a_bbox(
-            bbox, start_date, end_date, cloud_max=cloud_max
+            bbox, start_date, end_date, cloud_max=cloud_max, s2_level=s2_level
         )
     except Exception as exc:
         raise HTTPException(502, f"AWS STAC query failed: {exc}") from exc
     if not products:
         raise HTTPException(
             404,
-            "Không tìm thấy scene S2 L2A nào phủ tỉnh trong khoảng ngày này.",
+            f"Không tìm thấy scene S2 {s2_level.upper()} nào phủ tỉnh trong khoảng ngày này.",
         )
 
     # Mỗi tile chọn 1 scene ít mây nhất (eo:cloud_cover), rồi sort theo
@@ -3405,7 +3662,7 @@ def s2_aws_province_mosaic(
             best_per_tile[tile] = p
     if not best_per_tile:
         raise HTTPException(
-            404, "Không scene nào có asset COG khả dụng cho tỉnh này."
+            404, "Không scene nào có asset khả dụng cho tỉnh này."
         )
     selected = sorted(
         best_per_tile.values(),
@@ -3413,8 +3670,9 @@ def s2_aws_province_mosaic(
         reverse=True,
     )
 
+    level_tag = "_l1c" if s2_level == "l1c" else ""
     fname = (
-        f"sentinel2_aws_mosaic_{province.id}_{start_date}_{end_date}.tif"
+        f"sentinel2_aws{level_tag}_mosaic_{province.id}_{start_date}_{end_date}.tif"
     )
     out = _DOWNLOADS_DIR / fname
     try:
@@ -3461,6 +3719,10 @@ from .scene_inventory import register_scene_inventory
 _scene_inventory_store = register_scene_inventory(app)
 
 register_vector_routes(app, _vector_store)
+from .umbra_api import register_umbra, register_iceye
+
+_iceye_catalog, _iceye_store = register_iceye(app, _DOWNLOADS_DIR / 'iceye', _vector_store)
+_umbra_catalog, _umbra_store = register_umbra(app, _DOWNLOADS_DIR / 'umbra', _vector_store)
 register_batch_routes(app, _batch_store, lambda: _batch_service)
 from .task_center import register_task_center
 register_task_center(app, _timeseries_store, _batch_store, _frame_store,
@@ -3468,5 +3730,30 @@ register_task_center(app, _timeseries_store, _batch_store, _frame_store,
                      lambda: _get_download_store() if (_DOWNLOADS_DIR / 'gee-downloads' / 'state.sqlite3').is_file() else None,
                      lambda: _batch_service, _get_download_service)
 app.include_router(local_provider_settings_router)
+app.include_router(tasking_router)
+app.add_middleware(LocalAccessMiddleware)
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+def workspace_entry(request: Request):
+    if "place" in request.query_params:
+        return RedirectResponse(f"/data?{urlencode(request.query_params.multi_items())}")
+    return RedirectResponse("/home")
+
+
+@app.api_route("/home", methods=["GET", "HEAD"], include_in_schema=False)
+def marketplace_page():
+    return FileResponse(_STATIC_DIR / "marketplace" / "index.html", media_type="text/html")
+
+
+@app.api_route("/data", methods=["GET", "HEAD"], include_in_schema=False)
+def workspace_page():
+    return FileResponse(_STATIC_DIR / "index.html", media_type="text/html")
+
+
+@app.api_route("/analytics", methods=["GET", "HEAD"], include_in_schema=False)
+def analytics_entry():
+    return RedirectResponse("/data#analytics")
+
 
 app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="static")

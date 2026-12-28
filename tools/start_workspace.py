@@ -122,7 +122,7 @@ def serve(port, no_browser):
         print(f'Satellite Workspace · {url} · Ctrl+C để dừng', flush=True)
         if not no_browser:
             threading.Thread(target=open_when_ready, args=(url, finished), daemon=True).start()
-        server = uvicorn.Server(uvicorn.Config('app.main:app', host=HOST, port=port))
+        server = uvicorn.Server(uvicorn.Config('app.main:app', host=HOST, port=port, proxy_headers=False))
         try:
             server.run(sockets=[listener])
         finally:

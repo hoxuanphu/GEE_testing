@@ -11,6 +11,9 @@
     return value === null || value === undefined || String(value).trim() === '' ? NaN : Number(value);
   }
   function normalize(value) { return ((value % 360) + 360) % 360; }
+  function wrapLongitude(lon) {
+    return lon >= -180 && lon <= 180 ? lon : normalize(lon + 180) - 180;
+  }
   function point(rect, x, y) {
     const a = normalize(rect.rotation_deg) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
     return [rect.center_lon + (x*c + y*s) / (METRES * Math.cos(rect.center_lat * Math.PI / 180)),
@@ -95,21 +98,25 @@
   }
   function draw(start, end) {
     const center_lat = (start.lat + end.lat)/2;
-    return {center_lon: (start.lng + end.lng)/2, center_lat,
+    // Keep the drag span in Leaflet's world copy so crossing the dateline
+    // still produces corners outside the supported longitude range.
+    return {center_lon: wrapLongitude((start.lng + end.lng)/2), center_lat,
       width_m: Math.abs(end.lng-start.lng)*METRES*Math.cos(center_lat*Math.PI/180),
       height_m: Math.abs(end.lat-start.lat)*METRES, rotation_deg: 0};
   }
   function edit(rect, handle, start, end) {
     const result = {...rect};
     if (handle === 'move') {
-      result.center_lon += end.lng-start.lng; result.center_lat += end.lat-start.lat;
+      result.center_lon = wrapLongitude(rect.center_lon + (end.lng - start.lng));
+      result.center_lat += end.lat-start.lat;
     } else if (handle === 'rotate') {
-      const east = (end.lng-rect.center_lon)*METRES*Math.cos(rect.center_lat*Math.PI/180);
+      const east = wrapLongitude(end.lng-rect.center_lon)*METRES*Math.cos(rect.center_lat*Math.PI/180);
       const north = (end.lat-rect.center_lat)*METRES;
       if (Math.hypot(east, north) > 0.001) result.rotation_deg = normalize(Math.atan2(east, north)*180/Math.PI);
     } else {
       // Symmetric resizing keeps the center and clockwise axes fixed.
-      const [x,y] = local(rect, end.lng, end.lat);
+      const lon = rect.center_lon + wrapLongitude(end.lng - rect.center_lon);
+      const [x,y] = local(rect, lon, end.lat);
       if (handle.includes('e') || handle.includes('w')) result.width_m = Math.abs(x)*2;
       if (handle.includes('n') || handle.includes('s')) result.height_m = Math.abs(y)*2;
     }
@@ -117,13 +124,13 @@
   }
 
   class Controller {
-    constructor({map, L, element, onChange = () => {}}) {
-      this.map = map; this.L = L; this.el = element; this.onChange = onChange;
+    constructor({map, L, element, onChange = () => {}, onDraw = () => {}}) {
+      this.map = map; this.L = L; this.el = element; this.onChange = onChange; this.onDraw = onDraw;
       this.active = false; this.armed = false; this.value = null; this.gesture = null;
       this.group = L.layerGroup(); this.container = map.getContainer();
       this.listeners = [];
-      this.onZoom = () => { if (this.active && !this.gesture) this.render(); };
-      map.on('zoomend', this.onZoom);
+      this.onMapMove = () => { if (this.active && !this.gesture) this.render(); };
+      map.on('moveend', this.onMapMove);
       this.listen(this.container, 'pointerdown', event => this.down(event), true);
       this.listen(this.container, 'pointermove', event => this.move(event), true);
       this.listen(this.container, 'pointerup', event => this.finish(event, false), true);
@@ -212,6 +219,7 @@
       if (this.container.hasPointerCapture(g.id)) this.container.releasePointerCapture(g.id);
       this.restore();
       if (cancelled) this.set(g.original); else this.render();
+      if (!cancelled && g.handle === 'draw' && !validate(this.value)) this.onDraw();
     }
     cancel() {
       if (this.gesture) {
@@ -242,12 +250,15 @@
         : '';
       this.group.clearLayers();
       if (!this.active || error) return;
-      const latlng = ([lon,lat]) => [lat,lon];
-      const polygon = this.L.polygon(geometry(r).coordinates[0].map(latlng), {color:'#fbbf24', weight:2, fillOpacity:0.13, bubblingMouseEvents:false}).addTo(this.group);
+      const offset = 360 * Math.round((this.map.getCenter().lng - r.center_lon) / 360);
+      const latlng = ([lon,lat]) => [lat,lon + offset];
+      const polygon = this.L.polygon(geometry(r).coordinates[0].map(latlng), {className:'roi-fill', color:'#fbbf24', weight:2, fillOpacity:0.13, bubblingMouseEvents:false}).addTo(this.group);
       const path = polygon.getElement();
       if (path) { path.dataset.roiHandle = 'move'; path.style.cursor = 'move'; }
       const handles = {sw:[-1,-1], s:[0,-1], se:[1,-1], e:[1,0], ne:[1,1], n:[0,1], nw:[-1,1], w:[-1,0], move:[0,0]};
-      for (const [name,[x,y]] of Object.entries(handles)) this.handle(name, point(r,x*r.width_m/2,y*r.height_m/2));
+      for (const [name,[x,y]] of Object.entries(handles)) {
+        this.handle(name, latlng(point(r,x*r.width_m/2,y*r.height_m/2)));
+      }
       const top = point(r,0,r.height_m/2);
       // Place the rotation grip 35 screen pixels beyond the north-facing edge.
       const centerPx = this.map.latLngToContainerPoint(latlng(point(r,0,0)));
@@ -255,17 +266,17 @@
       const length = Math.hypot(topPx.x-centerPx.x,topPx.y-centerPx.y) || 1;
       const grip = this.map.containerPointToLatLng([topPx.x + 35*(topPx.x-centerPx.x)/length, topPx.y + 35*(topPx.y-centerPx.y)/length]);
       this.L.polyline([latlng(top),[grip.lat,grip.lng]], {color:'#38bdf8', weight:2, interactive:false}).addTo(this.group);
-      this.handle('rotate', [grip.lng,grip.lat]);
+      this.handle('rotate', [grip.lat,grip.lng]);
     }
     handle(name, coordinates) {
       const titles = {move:'Di chuyển ROI', rotate:'Xoay ROI'};
-      this.L.marker([coordinates[1],coordinates[0]], {
+      this.L.marker(coordinates, {
         icon:this.L.divIcon({className:'rectangle-grip', iconSize:[18,18], iconAnchor:[9,9],
           html:`<span data-roi-handle="${name}" title="${titles[name] || 'Đổi kích thước (giữ tâm)'}" class="rectangle-handle ${name}">${name === 'rotate' ? '↻' : name === 'move' ? '+' : ''}</span>`}),
         interactive:true, keyboard:false, bubblingMouseEvents:false
       }).addTo(this.group);
     }
-    destroy() { this.cancel(); this.map.off('zoomend', this.onZoom); this.map.removeLayer(this.group); this.listeners.forEach(remove => remove()); }
+    destroy() { this.cancel(); this.map.off('moveend', this.onMapMove); this.map.removeLayer(this.group); this.listeners.forEach(remove => remove()); }
   }
-  return {METRES, MAX_LAT, MAX_SIZE, fields, normalize, point, local, geometry, validate, snapshot, bbox, body, query, fromFootprint, draw, edit, Controller};
+  return {METRES, MAX_LAT, MAX_SIZE, fields, normalize, wrapLongitude, point, local, geometry, validate, snapshot, bbox, body, query, fromFootprint, draw, edit, Controller};
 });

@@ -94,7 +94,7 @@ test('late geometry from an older selection cannot replace the latest selection'
 test('switching to point mode cancels commune rendering but keeps province context', async () => {
   let resolveGeometry;
   const f = fixture(() => new Promise(resolve => { resolveGeometry = resolve; }));
-  const provinces = {addTo() { f.visible.add(this); }};
+  const provinces = {eachLayer() {}, addTo() { f.visible.add(this); }};
   f.context.provinces = provinces;
   f.run('provinceLayer = provinces');
   f.visible.add(provinces);
@@ -112,7 +112,7 @@ test('switching to point mode cancels commune rendering but keeps province conte
 test('administrative mode removes point marker and ROI', async () => {
   const f = fixture();
   f.context.stale = {};
-  f.run('marker = stale; roiLayer = stale; provinceLayer = {addTo() {}}; communesLoaded = true');
+  f.run('marker = stale; roiLayer = stale; provinceLayer = {eachLayer() {}, addTo() {}}; communesLoaded = true');
   f.visible.add(f.context.stale);
   await f.run('setSelectionMode()');
   assert.equal(f.run('marker'), null);

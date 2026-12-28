@@ -14,6 +14,7 @@ DN -> reflectance (đã xử lý trong harmonize()).
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import datetime as dt
 import re
 import time
@@ -21,14 +22,24 @@ import time
 import requests
 
 from .ee_session import _load_extra_cas
+from .platforms import aws_platform_value
 
 _STAC_URL = "https://earth-search.aws.element84.com/v1/search"
 _COLLECTION = "sentinel-2-l2a"
+_L1C_COLLECTION = "sentinel-2-l1c"
 _THUMBNAIL_ORIGIN = 'https://sentinel-cogs.s3.us-west-2.amazonaws.com'
 
 
+def collection_for(s2_level: str | None = None) -> str:
+    if s2_level is None or s2_level == "l2a":
+        return _COLLECTION
+    if s2_level == "l1c":
+        return _L1C_COLLECTION
+    raise ValueError("s2_level phải là 'l2a' hoặc 'l1c'.")
+
+
 def thumbnail_url(path):
-    if isinstance(path, str) and re.fullmatch(r'/sentinel-s2-l2a-cogs/[\w/-]+/preview\.jpg', path, re.ASCII):
+    if isinstance(path, str) and re.fullmatch(r'/sentinel-s2-l(?:2a|1c)-cogs/[\w/-]+/preview\.jpg', path, re.ASCII):
         return _THUMBNAIL_ORIGIN + path
     return None
 
@@ -40,6 +51,24 @@ def _thumbnail_fields(assets):
         if url:
             return {'thumbnail_url': url}
     return {}
+
+
+@lru_cache(maxsize=256)
+def fetch_thumbnail_bytes(url: str) -> bytes:
+    """Fetch a validated public AWS Sentinel-2 preview JPEG and cache bytes."""
+    if not isinstance(url, str) or not url.startswith(_THUMBNAIL_ORIGIN):
+        raise ValueError('Untrusted AWS thumbnail URL')
+    if thumbnail_url(url[len(_THUMBNAIL_ORIGIN):]) != url:
+        raise ValueError('Untrusted AWS thumbnail URL')
+    _load_extra_cas()
+    with requests.get(url, timeout=(8, 20), stream=True, allow_redirects=False) as resp:
+        resp.raise_for_status()
+        content = bytearray()
+        for chunk in resp.iter_content(32768):
+            content.extend(chunk)
+            if len(content) > 8 * 1024 * 1024:
+                raise ValueError('AWS thumbnail exceeds size limit')
+    return bytes(content)
 
 # Asset name trong Earth Search STAC dùng common names:
 # blue=B02, green=B03, red=B04, nir=B08, scl=SCL
@@ -289,17 +318,18 @@ def harmonize(dn: float) -> float:
     return (dn + _BASELINE_OFFSET) / _S2_SCALE
 
 
-def get_item(product_id: str, *, timeout: float = 60) -> dict | None:
-    """Lấy 1 item S2 L2A theo ID trực tiếp (không phụ thuộc bbox/điểm).
+def get_item(product_id: str, *, s2_level: str | None = None, timeout: float = 60) -> dict | None:
+    """Lấy 1 item S2 L2A hoặc L1C theo ID trực tiếp (không phụ thuộc bbox/điểm).
 
-    Dùng GET /collections/sentinel-2-l2a/items/{id} — trả về None nếu
-    item không tồn tại. Tránh lỗi search-theo-điểm bỏ sót item thuộc tile
-    khác (điểm chọn nằm ngoài footprint tile đó).
+    Dùng GET /collections/{collection}/items/{id} — trả về None nếu
+    item không tồn tại.
     """
     import requests as _requests  # noqa: PLC0415
 
     _ensure_cas()
-    url = f"https://earth-search.aws.element84.com/v1/collections/{_COLLECTION}/items/{product_id}"
+    inferred = "l1c" if s2_level == "l1c" or (s2_level is None and product_id.endswith("_L1C")) else "l2a"
+    collection = collection_for(inferred)
+    url = f"https://earth-search.aws.element84.com/v1/collections/{collection}/items/{product_id}"
     try:
         resp = _requests.get(url, timeout=timeout)
     except _requests.RequestException:
@@ -360,15 +390,19 @@ def search_s2_l2a(
     max_results: int = 50,
     cloud_max: float | None = None,
     cloud_min: float | None = None,
+    platform: str | None = None,
+    s2_level: str | None = None,
 ) -> list[dict]:
-    """Search S2 L2A items trên AWS Earth Search STAC quanh một điểm.
+    """Search S2 L2A or L1C items trên AWS Earth Search STAC quanh một điểm.
 
     Trả về newest-first: {id, name, date, tile, cloud_pct, size_mb (ước
     lượng), assets: {B04: url, ...}, download_url (trang STAC)}.
     """
     _ensure_cas()
+    stac_platform = aws_platform_value(platform)
+    collection = collection_for(s2_level)
     body: dict = {
-        "collections": [_COLLECTION],
+        "collections": [collection],
         "intersects": {"type": "Point", "coordinates": [lon, lat]},
         "datetime": f"{start_date}T00:00:00Z/{end_date}T23:59:59Z",
         "limit": min(max_results, 100),
@@ -378,6 +412,8 @@ def search_s2_l2a(
         body["query"] = {"eo:cloud_cover": {"lte": float(cloud_max)}}
     if cloud_min is not None:
         body.setdefault("query", {}).setdefault("eo:cloud_cover", {})["gte"] = float(cloud_min)
+    if stac_platform is not None:
+        body.setdefault("query", {})["platform"] = {"eq": stac_platform}
 
     features = _search_stac(body, max_results)
 
@@ -425,12 +461,16 @@ def search_s2_l2a_bbox(
     max_results: int = 2000,
     cloud_max: float | None = None,
     cloud_min: float | None = None,
+    platform: str | None = None,
+    s2_level: str | None = None,
 ) -> list[dict]:
-    """Search S2 L2A items intersecting bbox (west, south, east, north)."""
+    """Search S2 L2A or L1C items intersecting bbox (west, south, east, north)."""
     _ensure_cas()
+    stac_platform = aws_platform_value(platform)
+    collection = collection_for(s2_level)
     west, south, east, north = bbox
     body: dict = {
-        "collections": [_COLLECTION],
+        "collections": [collection],
         "bbox": [west, south, east, north],
         "datetime": f"{start_date}T00:00:00Z/{end_date}T23:59:59Z",
         "limit": min(max_results, 100),
@@ -440,6 +480,8 @@ def search_s2_l2a_bbox(
         body["query"] = {"eo:cloud_cover": {"lte": float(cloud_max)}}
     if cloud_min is not None:
         body.setdefault("query", {}).setdefault("eo:cloud_cover", {})["gte"] = float(cloud_min)
+    if stac_platform is not None:
+        body.setdefault("query", {})["platform"] = {"eq": stac_platform}
 
     features = _search_stac(body, max_results)
     return _normalize_features(features)
@@ -495,9 +537,12 @@ def read_band_window(
 
     # Chuyển s3://... hoặc https://...bucket.s3... về URL công khai
     url = asset_url
-    if url.startswith("s3://"):
-        url = url.replace("s3://sentinel-s2-l2a/", "").lstrip("/")
-        url = f"https://sentinel-s2-l2a.s3.eu-central-1.amazonaws.com/{url}"
+    if url.startswith("s3://sentinel-s2-l2a/"):
+        key = url[len("s3://sentinel-s2-l2a/"):].lstrip("/")
+        url = f"https://sentinel-s2-l2a.s3.eu-central-1.amazonaws.com/{key}"
+    elif url.startswith("s3://sentinel-s2-l1c/"):
+        key = url[len("s3://sentinel-s2-l1c/"):].lstrip("/")
+        url = f"https://sentinel-s2-l1c.s3.eu-central-1.amazonaws.com/{key}"
     elif ".s3." in url and "amazonaws.com" in url:
         pass  # đã là https URL công khai
     else:

@@ -14,16 +14,17 @@ import requests
 from google.auth.transport.requests import AuthorizedSession, Request
 
 from .ee_session import init_ee
+from .s2_products import S2_COLLECTION, is_l1c_asset, s2_collection_id
 from .frame_models import FrameError, effective_min_coverage, known_positive_coverage
 
 if TYPE_CHECKING:
     from .frame_models import FrameSearchRequest
 
-COLLECTIONS = {"sentinel2": "COPERNICUS/S2_SR_HARMONIZED", "s1gee": "COPERNICUS/S1_GRD"}
+COLLECTIONS = {"sentinel2": S2_COLLECTION, "s1gee": "COPERNICUS/S1_GRD"}
 _SEARCH_LOCK = threading.Lock()
 S2_NATIVE_RESOLUTION = {"B1": 60, "B2": 10, "B3": 10, "B4": 10, "B5": 20,
                         "B6": 20, "B7": 20, "B8": 10, "B8A": 20, "B9": 60,
-                        "B11": 20, "B12": 20}
+                        "B10": 60, "B11": 20, "B12": 20}
 QUALITY_POLICY = {
     "sentinel2": {"scale_m": 20, "estimated": True, "maxPixels": 10000000,
                   "bestEffort": False, "cloud_classes": [8, 9, 10],
@@ -33,6 +34,20 @@ QUALITY_POLICY = {
     "s1gee": {"scale_m": 100, "estimated": True, "maxPixels": 10000000,
               "bestEffort": False, "coverage_denominator": "entire reference footprint area"},
 }
+
+L1C_QUALITY_POLICY = {
+    "scale_m": 20, "estimated": True, "maxPixels": 10000000, "bestEffort": False,
+    "coverage_denominator": "entire reference footprint area",
+    "cloud_metric": "CLOUDY_PIXEL_PERCENTAGE at tile level",
+}
+
+
+def frame_collection(dataset, s2_level=None):
+    return s2_collection_id(s2_level) if dataset == 'sentinel2' else COLLECTIONS.get(dataset)
+
+
+def frame_quality_policy(dataset, s2_level=None):
+    return L1C_QUALITY_POLICY if s2_level == 'l1c' else QUALITY_POLICY[dataset]
 
 
 class FrameSearchError(FrameError):
@@ -249,11 +264,14 @@ def _frame_roi(frame: dict, parameters: dict | None = None):
 
 
 def validate_asset(asset_id: str, dataset: str, bands: list[str]) -> None:
-    prefix = COLLECTIONS.get(dataset)
+    l1c = dataset == 'sentinel2' and isinstance(asset_id, str) and is_l1c_asset(asset_id)
+    prefix = frame_collection(dataset, 'l1c' if l1c else None)
     if not prefix or not isinstance(asset_id, str) or not re.fullmatch(
             re.escape(prefix) + r"/[A-Za-z0-9_-]+", asset_id):
         raise FrameSearchError("invalid_asset", "Cảnh không thuộc bộ sưu tập được phép.")
     allowed = set(S2_NATIVE_RESOLUTION) if dataset == "sentinel2" else {"VV", "VH", "HH", "HV"}
+    if dataset == "sentinel2" and not l1c:
+        allowed.remove("B10")
     if not bands or len(set(bands)) != len(bands) or not set(bands) <= allowed:
         raise FrameSearchError("invalid_bands", "Danh sách kênh không hợp lệ.")
     if dataset == "s1gee" and bands not in (["VV", "VH"], ["VV"], ["HH", "HV"], ["HH"]):
@@ -298,13 +316,17 @@ def s2_roi_metrics(image, roi, bands: list[str]):
     })
 
 
-def s1_roi_metrics(image, roi, bands: list[str]):
+def _native_band_coverage(image, roi, bands: list[str], scale):
     coverage = image.select(bands).mask().reduce(ee.Reducer.min()).gt(0).unmask(0, sameFootprint=False)
     sums = _area_sums([ee.Image.constant(1), coverage], ["total", "coverage"], roi,
-                      image.select(bands[0]).projection(), 100)
+                      image.select(bands[0]).projection(), scale)
     return ee.Dictionary({"band_coverage_pct": _ratio(sums.get("coverage"), sums.get("total")),
                           **{name: None for name in ("roi_cloud_pct", "roi_shadow_pct", "roi_cloud_shadow_pct",
                                                     "roi_snow_pct", "scl_valid_pct")}})
+
+
+def s1_roi_metrics(image, roi, bands: list[str]):
+    return _native_band_coverage(image, roi, bands, 100)
 
 
 def _orbit_match(scene, request) -> bool:
@@ -329,7 +351,7 @@ def rank_frame_scenes(scenes: list[dict], request) -> list[dict]:
         if _value(request, "dataset") == "s1gee":
             recency = distance if reference else -_as_date(scene['date']).toordinal()
             return (not _orbit_match(scene, request), recency, *tail)
-        cloud = scene.get("roi_cloud_shadow_pct")
+        cloud = scene.get("tile_cloud_pct" if _value(request, "s2_level") == "l1c" else "roi_cloud_shadow_pct")
         coverage = scene.get("band_coverage_pct")
         quality = (cloud if cloud is not None else float("inf"),
                    -coverage if coverage is not None else float("inf"))
@@ -362,8 +384,10 @@ def _scene_row(raw: dict, request) -> dict:
                 "grid_alignment_is_not_coregistration"]
     if coverage is None or coverage < 99.9 or not raw.get("covers_roi"):
         warnings.append("incomplete_or_unknown_coverage")
+    level = _value(request, "s2_level")
     if optical:
-        warnings += ["scl_does_not_guarantee_haze_free", "native_resolution_10_20_60m"]
+        warnings += ["l1c_tile_cloud_only" if level == "l1c" else "scl_does_not_guarantee_haze_free",
+                     "native_resolution_10_20_60m"]
     row = {"scene_token": str(uuid4()), "asset_id": raw["asset_id"],
            "timestamp": stamp.isoformat().replace("+00:00", "Z"), "date": stamp.date().isoformat(),
            "platform": raw.get("platform"), "tile": raw.get("tile"), "orbit_pass": raw.get("orbit_pass"),
@@ -371,7 +395,7 @@ def _scene_row(raw: dict, request) -> dict:
            "tile_cloud_pct": raw.get("tile_cloud_pct") if optical else None,
            "footprint": raw.get("footprint"),
            **metrics, "eligible": bool(eligible), "warnings": warnings,
-           "quality_context": QUALITY_POLICY["sentinel2" if optical else "s1gee"],
+           "quality_context": frame_quality_policy("sentinel2" if optical else "s1gee", level),
            "reference_orbit_match": _orbit_match(raw, request) if not optical else False}
     if not optical and _orbit_match(row, request):
         warnings.append("reference_orbit_match")
@@ -391,7 +415,9 @@ def search_frame_scenes(request: FrameSearchRequest, frame: dict) -> list[dict]:
 def _search(request, frame: dict) -> list[dict]:
     deadline = time.monotonic() + 300
     dataset = _value(request, "dataset")
-    if dataset not in COLLECTIONS:
+    level = _value(request, "s2_level")
+    collection_id = frame_collection(dataset, level)
+    if not collection_id:
         raise FrameSearchError("invalid_dataset", "Nguồn dữ liệu không hợp lệ.")
     start, end = _as_date(_value(request, "start_date")), _as_date(_value(request, "end_date"))
     if end < start or (end - start).days >= 366:
@@ -400,7 +426,7 @@ def _search(request, frame: dict) -> list[dict]:
     bands = _bands(request)
     with _RPC(120, deadline) as rpc:
         roi = _frame_roi(frame)
-        collection = ee.ImageCollection(COLLECTIONS[dataset]).filterBounds(roi).filterDate(
+        collection = ee.ImageCollection(collection_id).filterBounds(roi).filterDate(
             start.isoformat(), (end + timedelta(days=1)).isoformat())
         from .platforms import apply_platform_filter
         collection = apply_platform_filter(collection, dataset, _value(request, 'platform'))
@@ -426,7 +452,10 @@ def _search(request, frame: dict) -> list[dict]:
             props = image.toDictionary(["system:time_start", "SPACECRAFT_NAME", "MGRS_TILE",
                 "SENSING_ORBIT_DIRECTION", "SENSING_ORBIT_NUMBER", "CLOUDY_PIXEL_PERCENTAGE"] if optical else
                 ["system:time_start", "platform_number", "orbitProperties_pass", "relativeOrbitNumber_start"])
-            metrics = s2_roi_metrics(image, roi, bands) if optical else s1_roi_metrics(image, roi, bands)
+            if level == "l1c":
+                metrics = _native_band_coverage(image, roi, bands, 20)
+            else:
+                metrics = s2_roi_metrics(image, roi, bands) if optical else s1_roi_metrics(image, roi, bands)
             return ee.Dictionary({"asset_id": asset_id, "time": props.get("system:time_start"),
                 "platform": props.get("SPACECRAFT_NAME" if optical else "platform_number"),
                 "tile": props.get("MGRS_TILE") if optical else None,

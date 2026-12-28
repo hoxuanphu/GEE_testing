@@ -2,17 +2,26 @@
   'use strict';
 
   class Controller {
-    constructor(map, L) {
+    constructor(map, L, modePicker) {
       this.map = map;
       this.L = L;
       // Keep scene boundaries below the existing ROI and its editing handles.
-      map.createPane('scene-footprints').style.zIndex = '390';
+      const pane = map.createPane('scene-footprints');
+      pane.style.zIndex = '390';
+      this.modePicker = modePicker;
+      modePicker?.addEventListener('change', () => {
+        pane.hidden = modePicker.value === 'off';
+        const active = this.hovered || this.focused;
+        this.layers.eachLayer(layer => {
+          layer.setStyle(this.style(layer === active?.layer, layer === this.selected?.layer));
+        });
+      });
       this.layers = L.featureGroup().addTo(map);
       this.hovered = this.focused = this.selected = null;
       this.count = 0;
     }
 
-    bind(row, button, footprint, toggle = true) {
+    bind(row, button, footprint, toggle = true, initiallySelected = false) {
       if (!['Polygon', 'MultiPolygon'].includes(footprint?.type) || !footprint.coordinates?.length) return false;
       let layer;
       try {
@@ -25,6 +34,7 @@
       if (!layer.getBounds().isValid()) return false;
       layer.addTo(this.layers);
       this.count++;
+      if (this.modePicker) this.modePicker.hidden = false;
       const scene = {layer, button};
       button.setAttribute('aria-pressed', 'false');
       row.addEventListener('pointerenter', () => this.setState('hovered', scene));
@@ -34,6 +44,7 @@
         if (!row.contains(event.relatedTarget)) this.setState('focused', null);
       });
       button.addEventListener('click', () => this.setState('selected', toggle && this.selected === scene ? null : scene));
+      if (initiallySelected) this.setState('selected', scene);
       return true;
     }
 
@@ -41,7 +52,8 @@
       return {
         color: active || selected ? '#22c55e' : '#2563eb',
         weight: selected ? 4 : active ? 3 : 2,
-        opacity: active || selected ? 1 : 0.8,
+        opacity: this.modePicker?.value === 'selected' && !selected ? 0 : (active || selected ? 1 : 0.8),
+        dashArray: selected ? '8 5' : null,
         fill: false,
       };
     }
@@ -66,6 +78,7 @@
       this.selected?.button.setAttribute('aria-pressed', 'false');
       this.hovered = this.focused = this.selected = null;
       this.layers.clearLayers();
+      if (this.modePicker) this.modePicker.hidden = true;
       this.count = 0;
     }
 

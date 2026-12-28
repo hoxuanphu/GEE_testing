@@ -6,12 +6,12 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Cấu hình nguồn dữ liệu</title>
-  <link rel="stylesheet" href="/provider-settings.css?v=1">
+  <link rel="stylesheet" href="/provider-settings.css?v=2">
   <script defer src="/provider-settings.js?v=1"></script>
 </head>
 <body>
   <main>
-    <a href="/">← Satellite Workspace</a>
+    <a href="/data">← Satellite Workspace</a>
     <h1>Cấu hình nguồn dữ liệu</h1>
     <p>Nhập khóa của bạn cho từng nguồn cần dùng. Sau khi lưu, khởi động lại backend để áp dụng.</p>
     <p id="providerStatus" role="status"></p>
@@ -39,6 +39,41 @@
       <label for="s3SecretKey">Secret Key</label>
       <input id="s3SecretKey" name="secret_key" type="password" autocomplete="new-password" maxlength="1024" required>
       <footer><button type="submit" disabled>Lưu khóa S3 CDSE</button><p data-state role="status"></p></footer>
+    </form>
+
+    <h2 class="section-heading">API Báo giá Tasking theo km² (Tùy chọn)</h2>
+    <p>Không bắt buộc — khi chưa nhập khóa, tab Tasking sẽ hiển thị bảng giá tham chiếu theo km². Chỉ cần khóa SkyFi là có thể lấy giá trực tiếp cho nhiều hãng thương mại (Planet, ICEYE, Umbra, Synspective), hoặc nhập riêng từng hãng bên dưới.</p>
+
+    <form method="post" data-provider="skyfi" autocomplete="off">
+      <h2>SkyFi Platform API (Đa hãng)</h2>
+      <label for="skyfiApiKey">SkyFi API Key (X-Skyfi-Api-Key)</label>
+      <input id="skyfiApiKey" name="api_key" type="password" autocomplete="new-password" maxlength="512" required>
+      <footer><button type="submit" disabled>Lưu khóa SkyFi</button><p data-state role="status"></p></footer>
+    </form>
+
+    <form method="post" data-provider="planet" autocomplete="off">
+      <h2>Planet Tasking API v2</h2>
+      <label for="planetApiKey">Planet API Key</label>
+      <input id="planetApiKey" name="api_key" type="password" autocomplete="new-password" maxlength="512" required>
+      <label for="planetPlanId">PL Number / Plan ID (tùy chọn)</label>
+      <input id="planetPlanId" name="plan_id" autocomplete="off" spellcheck="false" maxlength="128">
+      <footer><button type="submit" disabled>Lưu khóa Planet</button><p data-state role="status"></p></footer>
+    </form>
+
+    <form method="post" data-provider="iceye" autocomplete="off">
+      <h2>ICEYE Tasking API v2</h2>
+      <label for="iceyeClientId">OAuth Client ID</label>
+      <input id="iceyeClientId" name="client_id" autocomplete="off" spellcheck="false" maxlength="256" required>
+      <label for="iceyeClientSecret">OAuth Client Secret</label>
+      <input id="iceyeClientSecret" name="client_secret" type="password" autocomplete="new-password" maxlength="1024" required>
+      <footer><button type="submit" disabled>Lưu khóa ICEYE</button><p data-state role="status"></p></footer>
+    </form>
+
+    <form method="post" data-provider="umbra" autocomplete="off">
+      <h2>Umbra Canopy API</h2>
+      <label for="umbraApiToken">Umbra API Token (Bearer)</label>
+      <input id="umbraApiToken" name="api_token" type="password" autocomplete="new-password" maxlength="2048" required>
+      <footer><button type="submit" disabled>Lưu khóa Umbra</button><p data-state role="status"></p></footer>
     </form>
   </main>
 </body>
