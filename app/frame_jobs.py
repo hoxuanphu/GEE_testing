@@ -133,9 +133,12 @@ class FrameService:
             frame = self.store.get_reference(request.reference_id)['metadata']
             grid = build_reference_grid(frame, request.grid_mode, request.target_resolution_m)
             parameters = request.model_dump(mode='json')
+            if request.s2_level is None:
+                parameters.pop('s2_level')
             parameters.update(reference=frame, output_grid=grid, bands=bands_for(request))
             parameters.update(reference_roi_identity(frame))
-            parameters.update(units='surface reflectance' if request.dataset == 'sentinel2' else 'dB',
+            units = ('TOA reflectance' if request.s2_level == 'l1c' else 'surface reflectance')
+            parameters.update(units=units if request.dataset == 'sentinel2' else 'dB',
                               resampling='bilinear' if request.dataset == 'sentinel2' else 'nearest',
                               quality_scale_m=20 if request.dataset == 'sentinel2' else 100)
             started = time.monotonic()
@@ -247,7 +250,9 @@ class FrameService:
         warnings = ['Đồng khung không phải đồng đăng ký đối tượng; nội suy không tăng chi tiết thực.']
         if merging:
             warnings.append('Ghép theo thứ tự đã chọn: giữ pixel cảnh chính, chỉ bù NoData; không xóa mây. Có thể khác ngày.')
-        if params['dataset'] == 'sentinel2':
+        if params.get('s2_level') == 'l1c':
+            warnings.append('L1C dùng tỷ lệ mây toàn tile để xếp hạng cảnh. Mây được giữ trong ảnh xuất.')
+        elif params['dataset'] == 'sentinel2':
             warnings.append('SCL không bảo đảm không sương/mây mỏng; các band 20–60 m được nội suy, mây không bị xóa.')
         from rasterio.crs import CRS
         if CRS.from_user_input(grid['crs']).to_epsg() is None:
@@ -337,6 +342,8 @@ class FrameService:
                         raise FrameError('invalid_export', 'Tệp xuất không tồn tại.')
                     identity = '|'.join(s['asset_id'] for s in record.get('sources') or [record])
                     kind = 'mosaic_' if record.get('sources') else ''
+                    if parameters.get('s2_level') == 'l1c':
+                        kind = 'l1c_' + kind
                     dates = sorted(s['date'] for s in record.get('sources') or [record])
                     date_label = dates[0] if dates[0] == dates[-1] else dates[0] + '_' + dates[-1]
                     filename = (f"{parameters['dataset']}_{kind}{date_label}_"

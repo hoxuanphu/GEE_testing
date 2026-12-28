@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const get = id => document.getElementById(id);
-  const supported = new Set(['sentinel2', 'landsat', 'nicfi', 'dynamic_world', 's1gee', 's5p', 's1', 's1slc', 's2', 's2aws', 's3']);
+  const supported = new Set(['sentinel2', 'landsat', 'nicfi', 'dynamic_world', 's1gee', 's5p', 's1', 's1slc', 's1ocn', 's2', 's2aws', 's3']);
   const sourceLabels = {gee:'GEE', cdse:'CDSE', aws:'AWS Earth Search'};
   let generation = 0, controller = null;
 
@@ -26,7 +26,8 @@
   function requestBody() {
     const dataset = get('dataset').value;
     if (!supported.has(dataset)) throw new Error('Nguồn này không có danh sách ảnh theo ngày.');
-    const body = {dataset, start_date:get('start_date').value, end_date:get('end_date').value};
+    const body = {dataset, start_date:get('start_date').value, end_date:get('end_date').value,
+      ...window.S2Layers?.levelRequest?.()};
     if (!body.start_date || !body.end_date || body.start_date > body.end_date)
       throw new Error('Chọn khoảng ngày hợp lệ: ngày bắt đầu không sau ngày kết thúc.');
     const mode = get('selection_mode').value;
@@ -51,7 +52,9 @@
       if (!body[key]) throw new Error('Chọn địa giới hành chính trước khi đếm.');
     } else throw new Error('Chọn vùng ROI trước khi đếm.');
     if (dataset === 's2' || dataset === 's2aws') body.source = dataset === 's2aws' ? 'aws' : get('s2_source').value;
-    if (dataset === 'sentinel2' || dataset === 's1gee') body.platform = get('mfPlatform').value || null;
+    if (['sentinel2', 's1gee', 's1', 's1slc', 's1ocn', 's2', 's2aws', 's3'].includes(dataset)) {
+      body.platform = get('mfPlatform').value || null;
+    }
     if (dataset === 's1gee') {
       body.polarization = reference ? get('mfPolarization').value : 'vvvh';
       if (reference && get('mfOrbitPass').value) body.orbit_pass = get('mfOrbitPass').value;
@@ -83,7 +86,8 @@
           !/^\/api\/scene-inventory\/[a-z0-9-]+\/csv$/i.test(data.csv_url || ''))
         throw new Error('Kết quả danh sách không hợp lệ; hãy đếm lại.');
       const unit = data.parameters?.scene_kind === 'period_composite' ? 'composite theo kỳ' : 'ảnh';
-      const source = sourceLabels[data.parameters?.source] || body.dataset;
+      const level = ['sentinel2', 's2', 's2aws'].includes(body.dataset) ? ` ${(data.parameters?.s2_level || 'l2a').toUpperCase()}` : '';
+      const source = (sourceLabels[data.parameters?.source] || body.dataset) + level;
       get('imageCountStatus').textContent = `${data.total.toLocaleString('vi-VN')} ${unit} · ${source} · ${body.start_date} → ${body.end_date}. Tính cả ảnh có mây và thiếu thông tin mây.`;
       const link = get('imageInventoryCsv');
       link.href = data.csv_url;
@@ -101,7 +105,7 @@
   }
 
   const fields = ['dataset', 'selection_mode', 'province_id', 'commune_id', 'start_date', 'end_date',
-    'lon', 'lat', 'radius_m', 'rotation_deg', 'rotation_slider', 's2_source', 's3_product_type', 's5p_product',
+    'lon', 'lat', 'radius_m', 'rotation_deg', 'rotation_slider', 's2_source', 's2ProcessingLevel', 's3_product_type', 's5p_product',
     'mfPlatform', 'mfPolarization', 'mfOrbitPass', 'mfRelativeOrbit', 'mfFile'];
   for (const id of fields) for (const event of ['input', 'change']) get(id).addEventListener(event, invalidate);
   get('btnCountImages').addEventListener('click', count);

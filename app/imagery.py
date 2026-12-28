@@ -27,7 +27,8 @@ from .timeseries_metadata import (MAX_SCENES as TIMESERIES_MAX_SCENES,
                                   MetadataSearchError,
                                   compute_metadata as _compute_timeseries_metadata)
 
-S2_COLLECTION = "COPERNICUS/S2_SR_HARMONIZED"
+from .s2_products import (S2_COLLECTION, S2_L1C_COLLECTION, S2Level, is_l1c_asset,
+                          l1c_clear_mask, s2_collection_id, s2_level_options)
 S2_RGB_NIR_BANDS = ["B2", "B3", "B4", "B8"]
 # Preserve the original first six channels for existing RGB/index consumers.
 S2_SPECTRAL_BANDS = S2_RGB_NIR_BANDS + ["B11", "B12", "B1", "B5", "B6", "B7", "B8A", "B9"]
@@ -36,10 +37,13 @@ S2_AUXILIARY_BANDS = [
     "QA10", "QA20", "QA60", "MSK_CLASSI_OPAQUE", "MSK_CLASSI_CIRRUS", "MSK_CLASSI_SNOW_ICE",
 ]
 S2_EXPORT_BANDS = S2_SPECTRAL_BANDS + S2_AUXILIARY_BANDS
+S2_L1C_SPECTRAL_BANDS = S2_SPECTRAL_BANDS + ['B10']
+S2_L1C_AUXILIARY_BANDS = ['QA10', 'QA20', 'QA60', 'MSK_CLASSI_OPAQUE',
+                          'MSK_CLASSI_CIRRUS', 'MSK_CLASSI_SNOW_ICE']
 
 
 def s2_export_bands(auxiliary_bands: list[str] | None = None, *,
-                    s2_band_preset: str | None = None) -> list[str]:
+                    s2_band_preset: str | None = None, s2_level: S2Level | None = None) -> list[str]:
     """Resolve the ordered export bands. By default, include all auxiliary bands."""
     if s2_band_preset is not None:
         if s2_band_preset != 'rgbnir':
@@ -47,13 +51,15 @@ def s2_export_bands(auxiliary_bands: list[str] | None = None, *,
         if auxiliary_bands:
             raise ValueError('s2_band_preset=rgbnir requires no auxiliary bands')
         return list(S2_RGB_NIR_BANDS)
+    spectral = S2_L1C_SPECTRAL_BANDS if s2_level == 'l1c' else S2_SPECTRAL_BANDS
+    available = S2_L1C_AUXILIARY_BANDS if s2_level == 'l1c' else S2_AUXILIARY_BANDS
     if auxiliary_bands is None:
-        return list(S2_EXPORT_BANDS)
+        return spectral + available
     if len(auxiliary_bands) != len(set(auxiliary_bands)) or any(
-        band not in S2_AUXILIARY_BANDS for band in auxiliary_bands
+        band not in available for band in auxiliary_bands
     ):
-        raise ValueError('s2_auxiliary_bands must contain unique Sentinel-2 auxiliary band names')
-    return S2_SPECTRAL_BANDS + [band for band in S2_AUXILIARY_BANDS if band in auxiliary_bands]
+        raise ValueError('s2_auxiliary_bands must contain unique auxiliary band names available for the selected Sentinel-2 level')
+    return spectral + [band for band in available if band in auxiliary_bands]
 
 
 S2_CATEGORICAL_BANDS = ["SCL", "QA10", "QA20", "QA60", "MSK_CLASSI_OPAQUE",
@@ -90,7 +96,7 @@ DYNAMIC_WORLD_PALETTE = [
     "b39fe1",  # snow and ice
 ]
 
-# COPERNICUS/S2_SR_HARMONIZED already removes the processing-baseline
+# Both harmonized Sentinel-2 collections already remove the processing-baseline
 # 04.00 DN shift.  Only the documented scale factor remains.
 _S2_OFFSET = 0.0
 _S2_SCALE = 10000.0
@@ -138,13 +144,14 @@ def _coverage_fraction(image: ee.Image, dataset: str, roi: ee.Geometry) -> ee.Nu
 
 
 def _point_optical_scene(dataset, roi, start, end, max_cloud_pct, merge_scenes, clip_output=True, platform=None,
-                         freeze_assets=False):
-    coll, cloud_prop, _ = _optical_collection(dataset, start, end, platform=platform)
+                         freeze_assets=False, *, s2_level=None):
+    coll, cloud_prop, _ = _optical_collection(dataset, start, end, platform=platform, **s2_level_options(s2_level))
     coll = coll.filterBounds(roi).filter(ee.Filter.lt(cloud_prop, max_cloud_pct))
     count = coll.size().getInfo()
     if count == 0:
         return None
-    clear_fraction = _s2_clear_fraction if dataset == "sentinel2" else _landsat_clear_fraction
+    clear_fraction = (_l1c_clear_fraction if s2_level == "l1c" else
+                      _s2_clear_fraction if dataset == "sentinel2" else _landsat_clear_fraction)
     scale = S2_SCALE if dataset == "sentinel2" else LANDSAT_SCALE
 
     # Evaluate one scene at a time: reductions inside collection.map fan out on EE.
@@ -177,9 +184,9 @@ def _point_optical_scene(dataset, roi, start, end, max_cloud_pct, merge_scenes, 
             )
         _, best, coverage, info = max(scored, key=lambda row: row[0])
         if freeze_assets:
-            best = load_timeseries_scene(_collection_id(dataset) + '/' + info['scene_id'], dataset)
+            best = load_timeseries_scene(_collection_id(dataset, s2_level) + '/' + info['scene_id'], dataset)
         return SceneInfo(
-            dataset=dataset, collection=_collection_id(dataset),
+            dataset=dataset, collection=_collection_id(dataset, s2_level),
             scene_id=info["scene_id"], date=_fmt_time_start(info["timestamp"]),
             cloud_pct=float(info["cloud_pct"]) if info["cloud_pct"] is not None else -1.0,
             ee_object=best, coverage_pct=100 * coverage,
@@ -188,7 +195,7 @@ def _point_optical_scene(dataset, roi, start, end, max_cloud_pct, merge_scenes, 
     # mosaic gives priority to the LAST scene; clear pixels always beat cloudy fallbacks.
     scored.sort(key=lambda row: row[0])
     ranked = ee.ImageCollection.fromImages([row[1] for row in scored])
-    mask_clouds = _mask_s2_clouds if dataset == "sentinel2" else _mask_landsat_clouds
+    mask_clouds = _optical_mask(dataset, s2_level)
     image = ranked.mosaic().blend(ranked.map(mask_clouds).mosaic())
     if clip_output:
         image = image.clip(roi)
@@ -203,7 +210,7 @@ def _point_optical_scene(dataset, roi, start, end, max_cloud_pct, merge_scenes, 
         for row in scored
     )
     return SceneInfo(
-        dataset=dataset, collection=_collection_id(dataset),
+        dataset=dataset, collection=_collection_id(dataset, s2_level),
         scene_id=f"{dataset}_point_mosaic_{start}_{end}",
         date=f"{start} to {end} (end exclusive)", cloud_pct=-1,
         ee_object=image, scene_count=len(scenes), scenes=scenes, coverage_pct=coverage,
@@ -211,20 +218,20 @@ def _point_optical_scene(dataset, roi, start, end, max_cloud_pct, merge_scenes, 
 
 
 def _raw_optical_scene(dataset, roi, start, end, max_cloud_pct, clip_output=True, platform=None,
-                       color_balance=False, freeze_assets=False):
+                       color_balance=False, freeze_assets=False, *, s2_level=None):
     """Build an unmasked RAW mosaic, filling original data gaps across dates.
 
     Rank with the coarse blue-band haze score on GEE, not a Python loop of
     full-resolution SCL/QA aggregations. Preserve the rectangle warp halo.
     """
-    coll, cloud_prop, _ = _optical_collection(dataset, start, end, platform=platform)
+    coll, cloud_prop, _ = _optical_collection(dataset, start, end, platform=platform, **s2_level_options(s2_level))
     coll = coll.filterBounds(roi).filter(ee.Filter.lt(cloud_prop, max_cloud_pct))
     if coll.size().getInfo() == 0:
         return None
     from .download_models import SelectionTrace
     trace = SelectionTrace() if freeze_assets else None
     image, picked = _least_cloudy_per_tile(coll, dataset, cloud_prop, roi, keep_clouds=True,
-        **({'color_balance': True} if color_balance else {}),
+        **s2_level_options(s2_level), **({'color_balance': True} if color_balance else {}),
         **({'selection_trace': trace} if trace is not None else {}))
     if clip_output:
         image = image.clip(roi)
@@ -235,7 +242,7 @@ def _raw_optical_scene(dataset, roi, start, end, max_cloud_pct, clip_output=True
             f"RAW chỉ phủ {coverage:.2f}% vùng (<99%). Hãy mở rộng khoảng ngày hoặc giảm vùng chọn."
         )
     return SceneInfo(
-        dataset=dataset, collection=_collection_id(dataset),
+        dataset=dataset, collection=_collection_id(dataset, s2_level),
         scene_id=f"{dataset}_raw_{start}_{end}",
         date=", ".join(sorted({row["date"] for row in picked})),
         cloud_pct=max((row["cloud"] for row in picked), default=-1),
@@ -246,10 +253,10 @@ def _raw_optical_scene(dataset, roi, start, end, max_cloud_pct, clip_output=True
     )
 
 
-def _scale_s2(img: ee.Image) -> ee.Image:
+def _scale_s2(img: ee.Image, s2_level: S2Level | None = None) -> ee.Image:
     """Scale S2 DN to reflectance. KHÔNG mask mây — giữ nguyên mọi pixel.
 
-    S2_SR_HARMONIZED stores harmonized integers: reflectance = DN / 10000.
+    Both harmonized collections store reflectance as DN / 10000.
     The collection has already removed the processing-baseline shift. Dividing
     by 10000.0 also forces the band type to float so getDownloadURL exports floats,
     not int32 DN. Cloud ranking is handled separately in best_scene() using
@@ -261,12 +268,13 @@ def _scale_s2(img: ee.Image) -> ee.Image:
         .divide(_S2_SCALE)
         .float()
     )
+    bands = s2_export_bands(s2_level=s2_level)
     # Optional quality bands can be absent in older products. Keep a stable
     # export schema using masked (NoData), never zero-filled, placeholders.
-    placeholders = ee.Image.constant([0] * len(S2_EXPORT_BANDS)).rename(S2_EXPORT_BANDS).toFloat()
+    placeholders = ee.Image.constant([0] * len(bands)).rename(bands).toFloat()
     placeholders = placeholders.updateMask(ee.Image.constant(0))
-    return img.addBands(placeholders.select(ee.List(S2_EXPORT_BANDS).removeAll(img.bandNames()))).addBands(optical, None, True).select(
-        S2_EXPORT_BANDS
+    return img.addBands(placeholders.select(ee.List(bands).removeAll(img.bandNames()))).addBands(optical, None, True).select(
+        bands
     ).copyProperties(img, ["system:time_start", "system:index"])
 
 
@@ -300,6 +308,30 @@ def _mask_s2_clouds(img: ee.Image) -> ee.Image:
         .And(scl.neq(11))
     )
     return img.updateMask(clear).copyProperties(img, ["system:time_start", "system:index"])
+
+
+def _l1c_clear_fraction(img, roi, scale):
+    clear = l1c_clear_mask(img).reduceRegion(
+        reducer=ee.Reducer.mean(), geometry=roi, scale=max(scale, 60),
+        maxPixels=10_000_000, bestEffort=True,
+    )
+    # QA60 is masked for part of the archive. Rank by scene cloud metadata
+    # whenever there are no valid QA60 pixels in the ROI.
+    fallback = ee.Number(1).subtract(ee.Number(img.get('CLOUDY_PIXEL_PERCENTAGE')).divide(100))
+    fraction = clear.get('QA60')
+    return ee.Number(ee.Algorithms.If(ee.Algorithms.IsEqual(fraction, None), fallback, fraction))
+
+
+def _mask_l1c_clouds(img):
+    # Keep source pixels wherever QA60 provides no cloud observation.
+    return img.updateMask(l1c_clear_mask(img).unmask(1, sameFootprint=False)).copyProperties(
+        img, ["system:time_start", "system:index"])
+
+
+def _optical_mask(dataset, s2_level):
+    if dataset == "landsat":
+        return _mask_landsat_clouds
+    return _mask_l1c_clouds if s2_level == 'l1c' else _mask_s2_clouds
 
 
 def _landsat_clouds(img: ee.Image) -> ee.Image:
@@ -347,15 +379,16 @@ def _landsat_scale(img: ee.Image) -> ee.Image:
     return img.addBands(optical, None, True)
 
 
-def _s2_collection(start: str, end: str, platform: str | None = None) -> ee.ImageCollection:
+def _s2_collection(start: str, end: str, platform: str | None = None,
+                   *, s2_level: S2Level | None = None) -> ee.ImageCollection:
     platform = validate_platform('sentinel2', platform)
     collection = (
-        ee.ImageCollection(S2_COLLECTION)
+        ee.ImageCollection(s2_collection_id(s2_level))
         .filterDate(start, end)
         .filter(ee.Filter.lt("CLOUDY_PIXEL_PERCENTAGE", 90))
     )
     collection = apply_platform_filter(collection, 'sentinel2', platform)
-    return collection.map(_scale_s2)
+    return collection.map(lambda image: _scale_s2(image, s2_level))
 
 
 def _landsat_collection(collection_id: str, start: str, end: str) -> ee.ImageCollection:
@@ -440,10 +473,10 @@ def _s1_collection(start: str, end: str, polarization: str, platform: str | None
 
 def timeseries_source_metadata(dataset: str, polarization: str = "vvvh",
                                s2_auxiliary_bands: list[str] | None = None, *,
-                               s2_band_preset: str | None = None) -> dict:
+                               s2_band_preset: str | None = None, s2_level: S2Level | None = None) -> dict:
     """Describe exported bands, nominal resolution and source value conversion."""
     sources = {
-        "sentinel2": (s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset), S2_SCALE,
+        "sentinel2": (s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset, s2_level=s2_level), S2_SCALE,
                       "reflectance" if s2_band_preset == 'rgbnir' else "mixed", 0.0001, 0.0),
         "landsat": (["SR_B2", "SR_B3", "SR_B4", "SR_B5", "SR_B6", "SR_B7"], LANDSAT_SCALE, "reflectance", 0.0000275, -0.2),
         "nicfi": (["B", "G", "R", "N"], NICFI_SCALE, "reflectance", 0.0001, 0.0),
@@ -459,13 +492,16 @@ def timeseries_source_metadata(dataset: str, polarization: str = "vvvh",
               "value_scale": factor, "value_offset": offset,
               "nodata": DYNAMIC_WORLD_NODATA if dataset == "dynamic_world" else None}
     if dataset == "sentinel2":
+        spectral = S2_L1C_SPECTRAL_BANDS if s2_level == 'l1c' else S2_SPECTRAL_BANDS
+        if s2_level == 'l1c':
+            result['reflectance_type'] = 'TOA'
         result["band_metadata"] = {
-            band: {"units": "reflectance" if band in S2_SPECTRAL_BANDS else
+            band: {"units": "reflectance" if band in spectral else
                    "cm" if band == "WVP" else "class" if band in S2_CATEGORICAL_BANDS else "source",
-                   "value_scale": 0.0001 if band in S2_SPECTRAL_BANDS else
+                   "value_scale": 0.0001 if band in spectral else
                    0.001 if band in ("AOT", "WVP") else 1.0,
                    "value_offset": 0.0,
-                   "export_scale": 0.0001 if band in S2_SPECTRAL_BANDS else 1.0}
+                   "export_scale": 0.0001 if band in spectral else 1.0}
             for band in bands
         }
     if dataset == "s1gee":
@@ -475,10 +511,11 @@ def timeseries_source_metadata(dataset: str, polarization: str = "vvvh",
     return result
 
 
-def _process_timeseries_image(image: ee.Image, dataset: str, polarization: str) -> ee.Image:
-    bands = timeseries_source_metadata(dataset, polarization)["bands"]
+def _process_timeseries_image(image: ee.Image, dataset: str, polarization: str,
+                              *, s2_level: S2Level | None = None) -> ee.Image:
+    bands = timeseries_source_metadata(dataset, polarization, s2_level=s2_level)["bands"]
     if dataset == "sentinel2":
-        processed = _scale_s2(image)
+        processed = _scale_s2(image, **s2_level_options(s2_level))
     elif dataset == "landsat":
         processed = _landsat_scale(image)
     elif dataset == "nicfi":
@@ -494,7 +531,7 @@ def _process_timeseries_image(image: ee.Image, dataset: str, polarization: str) 
 def timeseries_collection(
     dataset: str, start_date: str, end_exclusive: str, polarization: str = "vvvh",
     platform: str | None = None,
-    *, roi: ee.Geometry | None = None,
+    *, roi: ee.Geometry | None = None, s2_level: S2Level | None = None,
 ) -> ee.ImageCollection:
     """Native metadata only; caller converts inclusive end dates to exclusive dates.
 
@@ -514,7 +551,7 @@ def timeseries_collection(
         })
 
     collection_ids = {
-        "sentinel2": [S2_COLLECTION], "landsat": [L8_COLLECTION, L9_COLLECTION],
+        "sentinel2": [s2_collection_id(s2_level)], "landsat": [L8_COLLECTION, L9_COLLECTION],
         "s1gee": [S1_COLLECTION], "nicfi": [NICFI_COLLECTION],
         "dynamic_world": [DYNAMIC_WORLD_COLLECTION],
     }[dataset]
@@ -539,12 +576,12 @@ def scene_geometry(image):
     return image.geometry(ee.ErrorMargin(30), ee.Projection('EPSG:4326'), False)
 
 
-def source_scene_footprints(scenes, dataset):
+def source_scene_footprints(scenes, dataset, *, s2_level=None):
     if not scenes:
         return []
     images = []
     for source in scenes:
-        asset_id = source.get('asset_id') or _native_asset({'system:index': source['scene_id']}, dataset)
+        asset_id = source.get('asset_id') or _native_asset({'system:index': source['scene_id']}, dataset, s2_level)
         images.append(ee.Image(asset_id))
     with _OPTICAL_AGGREGATION_LOCK:
         footprints = ee.List(images).map(lambda item: scene_geometry(ee.Image(item))).getInfo()
@@ -560,12 +597,14 @@ def list_timeseries_scenes(
     platform: str | None = None,
     *,
     include_footprint: bool = False,
+    s2_level: S2Level | None = None,
 ) -> list[dict]:
     """Return scene metadata; optional scene-cloud filters apply before enumeration."""
     platform = validate_platform(dataset, platform)
     point = ee.Geometry.Point([lon, lat])
     collection = timeseries_collection(dataset, start_date, end_exclusive, polarization,
-                                       platform=platform, roi=roi if roi is not None else point)
+                                       platform=platform, roi=roi if roi is not None else point,
+                                       **s2_level_options(s2_level))
     if roi is None:
         collection = collection.map(
             lambda image: image.set("timeseries:contains_center", image.geometry().contains(point, ee.ErrorMargin(1)))
@@ -623,10 +662,13 @@ def list_timeseries_scenes(
 
 def load_timeseries_scene(
     asset_id: str, dataset: str, polarization: str = "vvvh",
+    *, s2_level: S2Level | None = None,
 ) -> ee.Image:
     """Process an exact snapshot asset without reselecting a best/latest scene."""
+    if s2_level is None and dataset == 'sentinel2' and isinstance(asset_id, str) and is_l1c_asset(asset_id):
+        s2_level = 'l1c'
     timeseries_source_metadata(dataset, polarization)
-    allowed = {"sentinel2": [S2_COLLECTION], "landsat": [L8_COLLECTION, L9_COLLECTION],
+    allowed = {"sentinel2": [s2_collection_id(s2_level)], "landsat": [L8_COLLECTION, L9_COLLECTION],
                "nicfi": [NICFI_COLLECTION], "dynamic_world": [DYNAMIC_WORLD_COLLECTION],
                "s1gee": [S1_COLLECTION]}[dataset]
     if not isinstance(asset_id, str) or not any(
@@ -636,7 +678,7 @@ def load_timeseries_scene(
         and "\\" not in asset_id for collection in allowed
     ):
         raise ValueError("Asset ID does not belong to the requested dataset")
-    return _process_timeseries_image(ee.Image(asset_id), dataset, polarization)
+    return _process_timeseries_image(ee.Image(asset_id), dataset, polarization, **s2_level_options(s2_level))
 
 
 def best_s1_scene(
@@ -693,7 +735,7 @@ def _raw_gap_fill(
     cloud_prop: str,
     roi: ee.Geometry | None,
     color_balance: bool = False,
-    *, selection_trace=None,
+    *, selection_trace=None, s2_level=None,
 ) -> tuple[ee.Image, list[dict]]:
     """Prefer whole valid scene footprints; use other dates only in data gaps.
 
@@ -713,7 +755,7 @@ def _raw_gap_fill(
     source_band = "raw_source_index"
     sources = []
     for index, row in enumerate(rows):
-        original = (load_timeseries_scene(_collection_id(dataset) + '/' + row['system:index'], dataset)
+        original = (load_timeseries_scene(_collection_id(dataset, s2_level) + '/' + row['system:index'], dataset)
                     if selection_trace is not None else
                     ee.Image(coll.filter(ee.Filter.eq("system:index", row["system:index"])).first()))
         valid = original.select(bands).mask().reduce(ee.Reducer.min())
@@ -759,7 +801,7 @@ def _raw_gap_fill(
 
     used = {int(float(key)) for key, count in histogram.items() if float(key) >= 0 and count > 0}
     if selection_trace is not None:
-        selection_trace.assets = [_collection_id(dataset) + '/' + rows[index]['system:index']
+        selection_trace.assets = [_collection_id(dataset, s2_level) + '/' + rows[index]['system:index']
                                   for index in selected]
         selection_trace.priority = list(selected)
         selection_trace.contributors = sorted(used)
@@ -774,7 +816,7 @@ def _raw_gap_fill(
         calibrated, report = color_calibration.balance_sources(
             [sources[index] for index in priority], dataset,
             roi if roi is not None else coll.geometry(), evaluate,
-            [rows[index]['system:index'] for index in priority])
+            [rows[index]['system:index'] for index in priority], **s2_level_options(s2_level))
         for index, image, detail in zip(priority, calibrated, report['scenes']):
             sources[index] = image
             calibration[index] = detail
@@ -807,10 +849,10 @@ _GROUP_PROPERTIES = ['system:index', 'system:time_start', 'SPACECRAFT_NAME', 'SP
     'SUN_ELEVATION', 'SUN_AZIMUTH', 'ROLL_ANGLE', 'PROCESSING_BASELINE', 'PROCESSING_LEVEL']
 
 
-def _native_asset(row, dataset):
+def _native_asset(row, dataset, s2_level=None):
     index = row['system:index']
     if dataset == 'sentinel2':
-        return S2_COLLECTION + '/' + index
+        return s2_collection_id(s2_level) + '/' + index
     # Merged Landsat collections prefix system:index with 1_/2_.
     for marker, collection in (('LC08_', L8_COLLECTION), ('LC09_', L9_COLLECTION)):
         if marker in index:
@@ -846,7 +888,7 @@ def _group_metadata(coll, roi, cloud_prop):
 
 def _coherent_optical_scene(coll, dataset, cloud_prop, roi, start, end, method,
                             scene_grouping, max_scene_span_days, *, mosaic_mask_clouds=True,
-                            color_balance=False, clip_output=True):
+                            color_balance=False, clip_output=True, s2_level=None):
     rows, roi_geometry = _group_metadata(coll, roi, cloud_prop)
     if not rows:
         return None
@@ -858,12 +900,13 @@ def _coherent_optical_scene(coll, dataset, cloud_prop, roi, start, end, method,
         chosen = [rows[index] for index in group['indices']]
         # Bind native sources before ranking/mosaicking. Neither preview nor
         # snapshots subsequently query a live collection to reselect a scene.
-        source_images = [_load_mosaic_asset(_native_asset(row, dataset), dataset).set(
+        source_images = [_load_mosaic_asset(_native_asset(row, dataset, s2_level), dataset).set(
             {key: value for key, value in row.items() if key != 'footprint'}) for row in chosen]
         subset = ee.ImageCollection.fromImages(source_images)
         trace = SelectionTrace() if dataset == 'sentinel2' else None
         image, picked = _least_cloudy_per_tile(subset, dataset, cloud_prop, roi,
             keep_clouds=(method == 'raw'), mosaic_mask_clouds=False,
+            **s2_level_options(s2_level),
             **({'selection_trace': trace} if trace is not None else {}))
         with _OPTICAL_AGGREGATION_LOCK:
             coverage = 100 * (_coverage_fraction(image, dataset, roi).getInfo() or 0.)
@@ -873,14 +916,15 @@ def _coherent_optical_scene(coll, dataset, cloud_prop, roi, start, end, method,
             continue
         if method == 'mosaic' and mosaic_mask_clouds:
             metadata = {row['system:index']: row for row in chosen}
-            mask = _mask_s2_clouds if dataset == 'sentinel2' else _mask_landsat_clouds
+            mask = _optical_mask(dataset, s2_level)
             image = ee.ImageCollection.fromImages([ee.Image(mask(_load_mosaic_asset(
-                _native_asset(metadata[item['scene_id']], dataset), dataset))).toFloat()
+                _native_asset(metadata[item['scene_id']], dataset, s2_level), dataset))).toFloat()
                 for item in sorted(picked, key=lambda item: item['date'])]).mosaic()
         if method == 'raw' and color_balance:
             trace = SelectionTrace() if trace is not None else None
             image, picked = _least_cloudy_per_tile(subset, dataset, cloud_prop, roi,
                 keep_clouds=(method == 'raw'), mosaic_mask_clouds=mosaic_mask_clouds,
+                **s2_level_options(s2_level),
                 **({'color_balance': True} if color_balance else {}),
                 **({'selection_trace': trace} if trace is not None else {}))
         metadata = {row['system:index']: row for row in chosen}
@@ -903,8 +947,8 @@ def _coherent_optical_scene(coll, dataset, cloud_prop, roi, start, end, method,
             missing_metadata_fields={item['scene_id']: grouping.missing_fields(metadata[item['scene_id']], dataset)
                 for item in details if grouping.missing_fields(metadata[item['scene_id']], dataset)})
         recipe = ({**trace.__dict__, 'mode': 'raw', 'clipped': clip_output} if trace is not None and method == 'raw' else
-                  dict(mode=method, assets=[_native_asset(metadata[item['scene_id']], dataset) for item in details]))
-        return SceneInfo(dataset, _collection_id(dataset), f'{dataset}_{method}_{start}_{end}',
+                  dict(mode=method, assets=[_native_asset(metadata[item['scene_id']], dataset, s2_level) for item in details]))
+        return SceneInfo(dataset, _collection_id(dataset, s2_level), f'{dataset}_{method}_{start}_{end}',
             ', '.join(sorted({item['date'] for item in details})),
             max((item['cloud'] for item in details), default=-1), image.clip(roi) if clip_output else image,
             scene_count=len(details), scenes=tuple(details), coverage_pct=output_coverage,
@@ -923,7 +967,7 @@ def _least_cloudy_per_tile(
     roi: ee.Geometry | None = None,
     keep_clouds: bool = False,
     color_balance: bool = False,
-    *, selection_trace=None, mosaic_mask_clouds=True,
+    *, selection_trace=None, mosaic_mask_clouds=True, s2_level=None,
 ) -> tuple[ee.Image, list[dict]]:
     """Build a masked per-tile mosaic, or an original-data-gap-filling RAW mosaic.
 
@@ -947,9 +991,10 @@ def _least_cloudy_per_tile(
     )
     if keep_clouds:
         return _raw_gap_fill(coll, ranked, dataset, cloud_prop, roi,
+                             **s2_level_options(s2_level),
                              **({'color_balance': True} if color_balance else {}),
                              **({'selection_trace': selection_trace} if selection_trace is not None else {}))
-    mask_scene = _mask_s2_clouds if dataset == "sentinel2" else _mask_landsat_clouds
+    mask_scene = _optical_mask(dataset, s2_level)
 
     if dataset == "sentinel2":
         tiles = sorted(set(ranked.aggregate_array("MGRS_TILE").getInfo()))
@@ -974,7 +1019,7 @@ def _least_cloudy_per_tile(
         best = ee.Image(sub.sort(sort_prop).first())
         info = best.getInfo()["properties"]
         if selection_trace is not None:
-            best = load_timeseries_scene(_native_asset(info, dataset), dataset)
+            best = load_timeseries_scene(_native_asset(info, dataset, s2_level), dataset)
         date = dt.datetime.fromtimestamp(
             info["system:time_start"] / 1000, dt.timezone.utc
         ).strftime("%Y-%m-%d")
@@ -1007,6 +1052,7 @@ def _base_score_per_tile(
     dataset: str,
     cloud_prop: str,
     roi: ee.Geometry,
+    *, s2_level=None,
 ) -> tuple[ee.Image, list[dict]]:
     """Ghép theo ``base-score``: cảnh tốt nhất làm nền, cảnh khác chỉ lấp mây.
 
@@ -1019,7 +1065,7 @@ def _base_score_per_tile(
     """
     blue = "B2" if dataset == "sentinel2" else "SR_B2"
     ranked = _haze_rank(coll, blue, roi)
-    mask_scene = _mask_s2_clouds if dataset == "sentinel2" else _mask_landsat_clouds
+    mask_scene = _optical_mask(dataset, s2_level)
 
     if dataset == "sentinel2":
         tiles = sorted(set(ranked.aggregate_array("MGRS_TILE").getInfo()))
@@ -1081,7 +1127,7 @@ def _base_score_per_tile(
 
 
 # Số băng tải về cho mỗi dataset — dùng để ước lượng thời gian median.
-_MEDIAN_BAND_COUNTS = {"sentinel2": len(S2_EXPORT_BANDS), "landsat": 6, "nicfi": 4}
+_MEDIAN_BAND_COUNTS = {"landsat": 6, "nicfi": 4}
 
 
 def _dynamic_world_scene_info(
@@ -1135,10 +1181,10 @@ def _dynamic_world_scene_info(
     )
 
 
-def _collection_id(dataset: str) -> str:
+def _collection_id(dataset: str, s2_level=None) -> str:
     """Return the collection identifier used in API metadata."""
     return {
-        "sentinel2": S2_COLLECTION,
+        "sentinel2": s2_collection_id(s2_level),
         "landsat": "landsat_merge",
         "nicfi": NICFI_COLLECTION,
         "dynamic_world": DYNAMIC_WORLD_COLLECTION,
@@ -1164,12 +1210,13 @@ def _estimate_median_seconds(
 
 
 def _optical_collection(
-    dataset: str, start: str, end: str, platform: str | None = None
+    dataset: str, start: str, end: str, platform: str | None = None,
+    *, s2_level: S2Level | None = None,
 ) -> tuple[ee.ImageCollection, str | None, float]:
     """Return (collection, cloud metadata property, scale) for a dataset."""
     platform = validate_platform(dataset, platform)
     if dataset == "sentinel2":
-        return _s2_collection(start, end, platform=platform), "CLOUDY_PIXEL_PERCENTAGE", S2_SCALE
+        return _s2_collection(start, end, platform=platform, **s2_level_options(s2_level)), "CLOUDY_PIXEL_PERCENTAGE", S2_SCALE
     if dataset == "landsat":
         l8 = _landsat_collection(L8_COLLECTION, start, end)
         l9 = _landsat_collection(L9_COLLECTION, start, end)
@@ -1190,6 +1237,7 @@ def composite_plan(
     max_cloud_pct: float = 60.0,
     platform: str | None = None,
     scene_grouping: str = 'any', max_scene_span_days: int = 3, mosaic_mask_clouds: bool = True,
+    s2_level: S2Level | None = None,
 ) -> dict | None:
     """Lập kế hoạch composite mà KHÔNG chạy: trả về số cảnh, khoảng ngày và
     (mosaic) danh sách cảnh từng tile kèm % mây, hoặc (median/medoid) thời
@@ -1199,13 +1247,14 @@ def composite_plan(
         scene = best_scene_for_roi(dataset, roi, start_date, end_date, composite=True,
             composite_method=method, max_cloud_pct=max_cloud_pct, platform=platform,
             scene_grouping=scene_grouping, max_scene_span_days=max_scene_span_days,
-            mosaic_mask_clouds=mosaic_mask_clouds)
+            mosaic_mask_clouds=mosaic_mask_clouds, **s2_level_options(s2_level))
         return (dict(method=method, scenes=list(scene.scenes), scene_count=scene.scene_count,
                      candidate_scene_count=scene.scene_grouping['candidate_count'], selected_scene_count=scene.scene_count,
                      date_min=scene.scene_grouping['start_utc'][:10], date_max=scene.scene_grouping['end_utc'][:10],
                      estimated_seconds=None, scene_grouping=scene.scene_grouping,
                      mosaic_mask_clouds=scene.mosaic_mask_clouds) if scene else None)
-    coll, cloud_prop, scale = _optical_collection(dataset, start_date, end_date, platform=platform)
+    coll, cloud_prop, scale = _optical_collection(dataset, start_date, end_date, platform=platform,
+                                                         **s2_level_options(s2_level))
     coll = coll.filterBounds(roi)
     if cloud_prop is not None:
         coll = coll.filter(ee.Filter.lt(cloud_prop, max_cloud_pct))
@@ -1236,7 +1285,8 @@ def composite_plan(
             plan["scenes"] = []
             return plan
         _image, infos = _least_cloudy_per_tile(
-            coll, dataset, cloud_prop, roi, keep_clouds=(method == "raw")
+            coll, dataset, cloud_prop, roi, keep_clouds=(method == "raw"),
+            **s2_level_options(s2_level)
         )
         plan["scenes"] = infos
         plan["selected_scene_count"] = len(infos)
@@ -1247,7 +1297,7 @@ def composite_plan(
         if cloud_prop is None:
             plan["scenes"] = []
             return plan
-        _image, infos = _base_score_per_tile(coll, dataset, cloud_prop, roi)
+        _image, infos = _base_score_per_tile(coll, dataset, cloud_prop, roi, **s2_level_options(s2_level))
         plan["scenes"] = infos
         plan["selected_scene_count"] = len(infos)
         plan["scene_count"] = len(infos)
@@ -1260,7 +1310,8 @@ def composite_plan(
     area_m2 = float(roi.area(maxError=1).getInfo())
     plan["area_km2"] = round(area_m2 / 1e6, 1)
     plan["estimated_seconds"] = _estimate_median_seconds(
-        selected_size, area_m2, scale, _MEDIAN_BAND_COUNTS.get(dataset, 6)
+        selected_size, area_m2, scale,
+        len(s2_export_bands(s2_level=s2_level)) if dataset == 'sentinel2' else _MEDIAN_BAND_COUNTS.get(dataset, 6)
     )
     return plan
 
@@ -1346,6 +1397,7 @@ def _composite_scene_info(
     end_date: str,
     size: int,
     method: str,
+    *, s2_level=None,
 ) -> SceneInfo:
     """Composite của các cảnh trong coll (mask mây từng cảnh trước).
 
@@ -1366,8 +1418,8 @@ def _composite_scene_info(
         )
         size = coll.size().getInfo()
     if dataset == "sentinel2":
-        masked = coll.map(_mask_s2_clouds)
-        bands = S2_EXPORT_BANDS
+        masked = coll.map(_optical_mask(dataset, s2_level))
+        bands = s2_export_bands(s2_level=s2_level)
     else:
         masked = coll.map(_mask_landsat_clouds)
         bands = ["SR_B2", "SR_B3", "SR_B4", "SR_B5", "SR_B6", "SR_B7"]
@@ -1377,7 +1429,7 @@ def _composite_scene_info(
         composite = masked.median().clip(roi)
         if dataset == "sentinel2":
             # Median can invent fractional class IDs and invalid QA bit patterns.
-            categorical = masked.select(S2_CATEGORICAL_BANDS).mode().clip(roi)
+            categorical = masked.select([band for band in S2_CATEGORICAL_BANDS if band in bands]).mode().clip(roi)
             composite = composite.addBands(categorical, None, True).select(bands)
 
     date = (
@@ -1388,7 +1440,7 @@ def _composite_scene_info(
     return SceneInfo(
         dataset=dataset,
         collection={
-            "sentinel2": S2_COLLECTION,
+            "sentinel2": s2_collection_id(s2_level),
             "landsat": "landsat_merge",
             "nicfi": NICFI_COLLECTION,
         }[dataset],
@@ -1422,6 +1474,7 @@ def best_scene_for_roi(
     platform: str | None = None,
     color_balance: bool = False,
     scene_grouping: str = 'any', max_scene_span_days: int = 3, mosaic_mask_clouds: bool = True,
+    s2_level: S2Level | None = None,
 ) -> SceneInfo | None:
     """Return an image over ``roi``.
 
@@ -1441,7 +1494,8 @@ def best_scene_for_roi(
     top of a small fallback stack per tile, so fallbacks only fill its cloud
     holes and do not replace clear base pixels.
     """
-    coll, cloud_prop, scale = _optical_collection(dataset, start_date, end_date, platform=platform)
+    coll, cloud_prop, scale = _optical_collection(dataset, start_date, end_date, platform=platform,
+                                                         **s2_level_options(s2_level))
 
     coll = coll.filterBounds(roi)
     if cloud_prop is not None:
@@ -1461,24 +1515,25 @@ def best_scene_for_roi(
                 scene_grouping != 'any' or composite_method == 'mosaic'):
             return _coherent_optical_scene(coll, dataset, cloud_prop, roi, start_date, end_date,
                 composite_method, scene_grouping, max_scene_span_days,
-                mosaic_mask_clouds=mosaic_mask_clouds, color_balance=color_balance)
+                mosaic_mask_clouds=mosaic_mask_clouds, color_balance=color_balance,
+                **s2_level_options(s2_level))
         if composite_method in ("median", "medoid") and dataset in (
             "sentinel2",
             "landsat",
         ):
             return _composite_scene_info(
                 dataset, coll, cloud_prop, roi, start_date, end_date, size,
-                composite_method,
+                composite_method, **s2_level_options(s2_level),
             )
         if composite_method == "base-score" and dataset in (
             "sentinel2",
             "landsat",
         ):
-            image, picked = _base_score_per_tile(coll, dataset, cloud_prop, roi)
+            image, picked = _base_score_per_tile(coll, dataset, cloud_prop, roi, **s2_level_options(s2_level))
             return SceneInfo(
                 dataset=dataset,
                 collection={
-                    "sentinel2": S2_COLLECTION,
+                    "sentinel2": s2_collection_id(s2_level),
                     "landsat": "landsat_merge",
                     "nicfi": NICFI_COLLECTION,
                 }[dataset],
@@ -1493,12 +1548,13 @@ def best_scene_for_roi(
             is_raw = composite_method == "raw"
             image, picked = _least_cloudy_per_tile(
                 coll, dataset, cloud_prop, roi, keep_clouds=is_raw,
+                **s2_level_options(s2_level),
                 **({'color_balance': True} if color_balance and is_raw else {})
             )
             return SceneInfo(
                 dataset=dataset,
                 collection={
-                    "sentinel2": S2_COLLECTION,
+                    "sentinel2": s2_collection_id(s2_level),
                     "landsat": "landsat_merge",
                     "nicfi": NICFI_COLLECTION,
                 }[dataset],
@@ -1522,7 +1578,7 @@ def best_scene_for_roi(
         return SceneInfo(
             dataset=dataset,
             collection={
-                "sentinel2": S2_COLLECTION,
+                "sentinel2": s2_collection_id(s2_level),
                 "landsat": "landsat_merge",
                 "nicfi": NICFI_COLLECTION,
             }[dataset],
@@ -1540,7 +1596,7 @@ def best_scene_for_roi(
         def scene_score(img: ee.Image) -> ee.Image:
             return img.set(
                 "roi_clear_fraction",
-                _s2_clear_fraction(img, roi, scale),
+                (_l1c_clear_fraction if s2_level == "l1c" else _s2_clear_fraction)(img, roi, scale),
             )
     elif dataset == "landsat":
         def scene_score(img: ee.Image) -> ee.Image:
@@ -1563,7 +1619,7 @@ def best_scene_for_roi(
     return SceneInfo(
         dataset=dataset,
         collection={
-            "sentinel2": S2_COLLECTION,
+            "sentinel2": s2_collection_id(s2_level),
             "landsat": "landsat_merge",
             "nicfi": NICFI_COLLECTION,
         }[dataset],
@@ -1590,6 +1646,7 @@ def best_scene(
     freeze_assets: bool = False,
     composite_method: str = 'raw', scene_grouping: str = 'any', max_scene_span_days: int = 3,
     mosaic_mask_clouds: bool = True,
+    s2_level: S2Level | None = None,
 ) -> SceneInfo | None:
     """Select a scene using the supplied true ROI and its search envelope."""
     platform = validate_platform(dataset, platform)
@@ -1598,20 +1655,24 @@ def best_scene(
     if dataset in ("sentinel2", "landsat"):
         if merge_scenes:
             if scene_grouping != 'any' or composite_method == 'mosaic':
-                coll, cloud_prop, _ = _optical_collection(dataset, start_date, end_date, platform=platform)
+                coll, cloud_prop, _ = _optical_collection(dataset, start_date, end_date, platform=platform,
+                                                         **s2_level_options(s2_level))
                 coll = coll.filterBounds(selection).filter(ee.Filter.lt(cloud_prop, max_cloud_pct))
                 return _coherent_optical_scene(coll, dataset, cloud_prop, selection, start_date, end_date,
                     composite_method, scene_grouping, max_scene_span_days,
-                    mosaic_mask_clouds=mosaic_mask_clouds, color_balance=color_balance, clip_output=roi is None)
+                    mosaic_mask_clouds=mosaic_mask_clouds, color_balance=color_balance, clip_output=roi is None,
+                    **s2_level_options(s2_level))
             return _raw_optical_scene(
                 dataset, selection, start_date, end_date, max_cloud_pct,
                 clip_output=roi is None, platform=platform,
+                **s2_level_options(s2_level),
                 **({'color_balance': True} if color_balance else {}),
                 **({'freeze_assets': True} if freeze_assets else {}),
             )
         return _point_optical_scene(
             dataset, selection, start_date, end_date,
             max_cloud_pct, merge_scenes, platform=platform,
+            **s2_level_options(s2_level),
             **({"clip_output": False} if roi is not None else {}),
             **({'freeze_assets': True} if freeze_assets else {}),
         )
@@ -1680,6 +1741,58 @@ def render_catalog_thumbnail(asset_id: str, dataset: str, region_json: str,
     return render_thumbnail_png(image, region, style)
 
 
+def render_catalog_map_preview(asset_id: str, geometry: dict, bounds: dict, *,
+                               dataset: str = 'sentinel2', polarization: str = 'vvvh',
+                               band: str | None = None) -> bytes:
+    """Render a clipped PNG on the exact Web Mercator grid displayed by Leaflet."""
+    from io import BytesIO
+    from PIL import Image
+    from rasterio.io import MemoryFile
+    from .frame_search import _RPC, _retry
+    from .scene_thumbnails import web_mercator_grid
+
+    transform, width, height = web_mercator_grid(bounds)
+    region = ee.Geometry(geometry, proj='EPSG:4326', geodesic=False)
+    bands, style = _preview_rgb_style(dataset)
+    if dataset == 's1gee':
+        available = S1_POLARIZATIONS[polarization]
+        if band not in available:
+            raise ValueError('SAR preview band is not available for this polarization')
+        bands = [band]
+        if band in ('VH', 'HV'):
+            style = {**style, 'min': -32.0, 'max': -5.0}
+    rgb = load_timeseries_scene(asset_id, dataset, polarization).select(bands).clip(region).visualize(**style)
+    alpha = rgb.mask().reduce(ee.Reducer.min()).multiply(255).toUint8().rename('alpha')
+    image = rgb.addBands(alpha).unmask(0, False)
+    body = {
+        'expression': ee.serializer.encode(image, for_cloud_api=True),
+        'fileFormat': 'GEO_TIFF',
+        'grid': {
+            'crsCode': 'EPSG:3857',
+            'dimensions': {'width': width, 'height': height},
+            'affineTransform': {
+                'scaleX': transform.a, 'shearX': 0, 'translateX': transform.c,
+                'shearY': 0, 'scaleY': transform.e, 'translateY': transform.f,
+            },
+        },
+    }
+    deadline = time.monotonic() + 18
+    with _RPC(10, deadline) as rpc:
+        content = _retry(lambda: rpc.request_once('POST', rpc.project + '/image:computePixels',
+                         body=body, deadline=deadline, max_bytes=2 * 1024 * 1024), deadline)
+    with MemoryFile(content) as memory, memory.open() as raster:
+        if ((raster.count, raster.width, raster.height) != (4, width, height)
+                or raster.crs is None or raster.crs.to_epsg() != 3857
+                or not raster.transform.almost_equals(transform, precision=1e-6)):
+            raise ValueError('Invalid map preview grid')
+        rgba = raster.read(out_dtype='uint8').transpose(1, 2, 0)
+        if not rgba[:, :, 3].any():
+            raise ValueError('Map preview contains no valid pixels')
+    with BytesIO() as output:
+        Image.fromarray(rgba).save(output, format='PNG')
+        return output.getvalue()
+
+
 def _tile_bbox(bbox: Bbox, n: int, i: int, j: int) -> Bbox:
     """Chia bbox thành lưới n x n, trả về ô (i, j)."""
     dx = (bbox.east - bbox.west) / n
@@ -1736,7 +1849,7 @@ def download_geotiff(
     clip_region: ee.Geometry | None = None,
     max_tile_pixels: float | None = None,
     s2_auxiliary_bands: list[str] | None = None,
-    *, s2_band_preset: str | None = None,
+    *, s2_band_preset: str | None = None, s2_level: S2Level | None = None,
 ) -> list[tuple[str, _DownloadURL]]:
     """Fetch per-band GeoTIFFs of the ROI via getDownloadURL.
 
@@ -1766,7 +1879,7 @@ def download_geotiff(
     if dataset == "dynamic_world":
         bands = [DYNAMIC_WORLD_LABEL_BAND]
     elif dataset == "sentinel2":
-        bands = s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset)
+        bands = s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset, s2_level=s2_level)
     elif dataset == "nicfi":
         bands = ["B", "G", "R", "N"]
     elif dataset.startswith("s5p_"):

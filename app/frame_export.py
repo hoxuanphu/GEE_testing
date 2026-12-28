@@ -18,8 +18,9 @@ from rasterio.crs import CRS
 from rasterio.io import MemoryFile
 from rasterio.windows import Window
 
+from .s2_products import is_l1c_asset
 from .frame_search import (
-    COLLECTIONS, QUALITY_POLICY, S2_NATIVE_RESOLUTION, FrameSearchError,
+    COLLECTIONS, S2_NATIVE_RESOLUTION, FrameSearchError, frame_collection, frame_quality_policy,
     FrameUpstreamError, _RPC, _TransientError, _retry, validate_asset,
 )
 
@@ -174,8 +175,9 @@ def _fingerprint(reference: dict) -> str:
     return hashlib.sha256(_canonical(_safe_reference(reference)).encode("utf-8")).hexdigest()
 
 
-def _processing(dataset: str, bands: list[str]) -> dict:
-    return {"dtype": "float32", "units": "reflectance" if dataset == "sentinel2" else "dB",
+def _processing(dataset: str, bands: list[str], s2_level=None) -> dict:
+    units = ('toa_reflectance' if s2_level == 'l1c' else 'reflectance') if dataset == 'sentinel2' else 'dB'
+    return {"dtype": "float32", "units": units,
             "scale_factor": 0.0001 if dataset == "sentinel2" else 1,
             "resampling": "bilinear" if dataset == "sentinel2" else "nearest",
             "mask_resampling": "nearest", "validity": "intersection of selected native band masks",
@@ -192,8 +194,12 @@ def _scene_quality(scene: dict) -> dict:
 
 def _metadata(scene: dict, parameters: dict) -> dict[str, str]:
     dataset, bands = parameters["dataset"], parameters["bands"]
-    processing = _processing(dataset, bands)
-    return {"SOURCE_COLLECTION": COLLECTIONS[dataset], "SOURCE_SCENE": scene["asset_id"],
+    level = parameters.get('s2_level')
+    collection = frame_collection(dataset, level)
+    if scene["asset_id"].rpartition('/')[0] != collection:
+        raise FrameExportError("invalid_asset", "Cảnh không thuộc bộ sưu tập đã chọn.")
+    processing = _processing(dataset, bands, level)
+    return {"SOURCE_COLLECTION": collection, "SOURCE_SCENE": scene["asset_id"],
             "ACQUISITION_DATE": scene.get('date') or 'unknown',
             "PLATFORM": (scene.get('platform') or '').replace('Sentinel-2', ''),
             "ORBIT_PASS": scene.get('orbit_pass') or '',
@@ -203,7 +209,7 @@ def _metadata(scene: dict, parameters: dict) -> dict[str, str]:
             "RESAMPLING": processing["resampling"], "MASK_RESAMPLING": "nearest",
             "GRID_MODE": parameters.get("grid_mode", "match_extent"),
             "REFERENCE_FINGERPRINT": _fingerprint(parameters.get("reference", {})),
-            "QUALITY_POLICY": _canonical(QUALITY_POLICY[dataset]),
+            "QUALITY_POLICY": _canonical(frame_quality_policy(dataset, level)),
             "SOURCE_NATIVE_RESOLUTION_M": _canonical(processing["native_resolution_m"]),
             "ESTIMATED_BAND_COVERAGE_PCT": _canonical(scene.get("band_coverage_pct")),
             "SOURCE_QUALITY": _canonical(_scene_quality(scene)),
@@ -224,14 +230,15 @@ def validate_frame_export(path: Path, grid: dict, bands: list[str]) -> dict:
             if json.loads(tags["BAND_ORDER"]) != bands:
                 raise ValueError()
             validate_asset(tags["SOURCE_SCENE"], tags["DATASET"], bands)
-            processing = _processing(tags["DATASET"], bands)
-            if (tags["SOURCE_COLLECTION"] != COLLECTIONS[tags["DATASET"]]
+            level = "l1c" if is_l1c_asset(tags["SOURCE_SCENE"]) else None
+            processing = _processing(tags["DATASET"], bands, level)
+            if (tags["SOURCE_COLLECTION"] != frame_collection(tags["DATASET"], level)
                     or tags["UNITS"] != processing["units"]
                     or tags["RESAMPLING"] != processing["resampling"]
                     or tags.get("MASK_RESAMPLING") != "nearest"
                     or json.loads(tags["SOURCE_NATIVE_RESOLUTION_M"]) != processing["native_resolution_m"]
                     or json.loads(tags.get("PROCESSING", "null")) != processing
-                    or json.loads(tags["QUALITY_POLICY"]) != QUALITY_POLICY[tags["DATASET"]]):
+                    or json.loads(tags["QUALITY_POLICY"]) != frame_quality_policy(tags["DATASET"], level)):
                 raise ValueError()
         except (ValueError, KeyError, TypeError):
             raise FrameExportError("metadata_mismatch", "Metadata xử lý không khớp yêu cầu.") from None
@@ -324,7 +331,7 @@ def export_frame_scene(scene: dict, parameters: dict, destination: Path) -> dict
                 output.descriptions = tuple(bands)
                 output.update_tags(**tags)
                 provenance = {'version': 1, 'export_strategy': 'direct',
-                              'value_resampling_steps': [_processing(dataset, bands)['resampling']]}
+                              'value_resampling_steps': [_processing(dataset, bands, parameters.get('s2_level'))['resampling']]}
                 try:
                     if CRS.from_user_input(grid['crs']).to_epsg() is None:
                         raise FrameUpstreamError('custom_reference_projection', 'CRS mẫu cần warp cục bộ.')
@@ -345,7 +352,7 @@ def export_frame_scene(scene: dict, parameters: dict, destination: Path) -> dict
         report.update(scene_token=scene.get("scene_token"), asset_id=scene["asset_id"],
                       timestamp=scene.get("timestamp"), date=scene.get("date"), platform=scene.get("platform"),
                       estimated_band_coverage_pct=scene.get("band_coverage_pct"),
-                      processing=_processing(dataset, bands), export_provenance=provenance,
+                      processing=_processing(dataset, bands, parameters.get('s2_level')), export_provenance=provenance,
                       warnings=list(scene.get("warnings", [])))
         _check_coverage(report, parameters)
         report["status"] = "completed"
@@ -356,7 +363,7 @@ def export_frame_scene(scene: dict, parameters: dict, destination: Path) -> dict
         exc.report.update(scene_token=scene.get("scene_token"), asset_id=scene["asset_id"],
                           timestamp=scene.get("timestamp"), date=scene.get("date"), platform=scene.get("platform"),
                           estimated_band_coverage_pct=scene.get("band_coverage_pct"),
-                          processing=_processing(dataset, bands), quality=_scene_quality(scene),
+                          processing=_processing(dataset, bands, parameters.get('s2_level')), quality=_scene_quality(scene),
                           warnings=list(scene.get("warnings", [])))
         if provenance is not None:
             exc.report['export_provenance'] = provenance
@@ -430,7 +437,7 @@ def export_frame_mosaic(scene: dict, parameters: dict, destination: Path) -> dic
         report = validate_frame_export(partial, grid, bands)
         report.update(scene_token=scene.get('scene_token'), asset_id=scene['asset_id'],
                       timestamp=scene.get('timestamp'), date=scene.get('date'),
-                      processing=_processing(parameters['dataset'], bands),
+                      processing=_processing(parameters['dataset'], bands, parameters.get('s2_level')),
                       **_mosaic_provenance(sources, reports))
         _check_coverage(report, parameters)
         report.update(status='completed', filename=destination.name)
@@ -439,7 +446,7 @@ def export_frame_mosaic(scene: dict, parameters: dict, destination: Path) -> dic
     except FrameExportError as exc:
         exc.report.update(scene_token=scene.get('scene_token'), asset_id=scene['asset_id'],
                           timestamp=scene.get('timestamp'), date=scene.get('date'),
-                          processing=_processing(parameters['dataset'], bands),
+                          processing=_processing(parameters['dataset'], bands, parameters.get('s2_level')),
                           **_mosaic_provenance(sources, reports))
         raise
     finally:
@@ -478,7 +485,7 @@ def build_frame_manifest(parameters: dict, reports: list[dict]) -> dict:
         if report.get("filename"):
             item["filename"] = Path(report["filename"]).name
         safe_reports.append(item)
-    manifest = {"version": 1, "dataset": dataset, "source_collection": COLLECTIONS[dataset],
+    manifest = {"version": 1, "dataset": dataset, "source_collection": frame_collection(dataset, parameters.get("s2_level")),
                 "selection_context": parameters.get('selection_context', 'reference'),
                 "platform": parameters.get('platform'),
                 "roi_version": parameters.get('roi_version'),
@@ -489,7 +496,7 @@ def build_frame_manifest(parameters: dict, reports: list[dict]) -> dict:
                 "require_full_coverage": parameters.get("require_full_coverage", True),
                 "min_coverage_pct": parameters.get("min_coverage_pct", 0),
                 "merge_scenes": parameters.get("merge_scenes", False),
-                "processing": _processing(dataset, bands), "quality_policy": QUALITY_POLICY[dataset],
+                "processing": _processing(dataset, bands, parameters.get('s2_level')), "quality_policy": frame_quality_policy(dataset, parameters.get("s2_level")),
                 "quality_parameters": {key: parameters[key] for key in (
                     "min_cloud_shadow_pct", "max_cloud_shadow_pct", "sort", "reference_date", "orbit_pass", "relative_orbit",
                     "platform", "prefer_reference_orbit", "reference_orbit_pass", "reference_relative_orbit")

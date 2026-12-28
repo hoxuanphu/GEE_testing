@@ -24,6 +24,7 @@ from rasterio.crs import CRS
 from rasterio.io import MemoryFile
 
 from . import imagery
+from .s2_products import s2_collection_id, s2_level_options
 from .frame_export import FrameExportError, _grid, _tile_grid, iter_grid_tiles
 from .frame_search import FrameSearchError, FrameUpstreamError, _RPC as _FrameRPC, _TransientError
 from .platforms import apply_platform_filter
@@ -36,7 +37,7 @@ TILE_BYTES = 16 * 1024 * 1024
 MAX_TILES = 20000
 WIRE_NODATA = -999999.25  # Exactly representable Float32; zero remains valid.
 _COLLECTIONS = {
-    "sentinel2": [imagery.S2_COLLECTION], "landsat": [imagery.L8_COLLECTION, imagery.L9_COLLECTION],
+    "landsat": [imagery.L8_COLLECTION, imagery.L9_COLLECTION],
     "s1gee": [imagery.S1_COLLECTION], "nicfi": [imagery.NICFI_COLLECTION],
     "dynamic_world": [imagery.DYNAMIC_WORLD_COLLECTION],
 }
@@ -127,6 +128,12 @@ def _retry(operation, deadline, check):
             time.sleep(delay)
 
 
+def _collection_ids(parameters):
+    dataset = parameters.get("dataset")
+    return ([s2_collection_id(parameters.get("s2_level"))]
+            if dataset == "sentinel2" else _COLLECTIONS.get(dataset, []))
+
+
 def _metadata_graph(parameters, start, end):
     dataset = parameters["dataset"]
     cloud = {"sentinel2": "CLOUDY_PIXEL_PERCENTAGE", "landsat": "CLOUD_COVER"}.get(dataset)
@@ -134,7 +141,7 @@ def _metadata_graph(parameters, start, end):
     roi = (ee.Geometry.Point([parameters["lon"], parameters["lat"]]) if point_rule else
            ee.Geometry(parameters["roi_geometry"], geodesic=False))
     lists, counts = [], []
-    for collection_id in _COLLECTIONS[dataset]:
+    for collection_id in _collection_ids(parameters):
         collection = ee.ImageCollection(collection_id).filterDate(start, end).filterBounds(roi)
         collection = apply_platform_filter(collection, dataset, parameters.get("platform"))
         if dataset == "s1gee":
@@ -202,7 +209,8 @@ def _list_year_scenes(parameters, start, end, *, check):
     first, last = date.fromisoformat(start), date.fromisoformat(end)
     if first > last or first.year != last.year:
         raise BatchTransportError("invalid_dates", "An annual interval must stay within one calendar year.")
-    if parameters.get("dataset") not in _COLLECTIONS:
+    collection_ids = _collection_ids(parameters)
+    if not collection_ids:
         raise BatchTransportError("invalid_dataset", "Unsupported annual time-series dataset.")
     scenes = {}
 
@@ -223,7 +231,7 @@ def _list_year_scenes(parameters, start, end, *, check):
         for raw in rows:
             try:
                 asset, collection = raw["asset_id"], raw["collection"]
-                if collection not in _COLLECTIONS[parameters["dataset"]] or not isinstance(asset, str) or not asset.startswith(collection + "/"):
+                if collection not in collection_ids or not isinstance(asset, str) or not asset.startswith(collection + "/"):
                     raise ValueError()
                 suffix = asset[len(collection) + 1:]
                 if not suffix or "/" in suffix or "\\" in suffix or suffix in (".", ".."):
@@ -321,7 +329,8 @@ def _export_batch_scene(parameters, scene, destination, *, check):
     try:
         with _RPC(TILE_SECONDS, deadline=deadline) as rpc:
             image = imagery.load_timeseries_scene(scene["asset_id"], parameters["dataset"],
-                                                 parameters.get("polarization", "vvvh"))
+                                                 parameters.get("polarization", "vvvh"),
+                                                 **s2_level_options(parameters.get("s2_level")))
             # unmask is applied per band, without intersecting their validity.
             # unmask's numeric fill can promote Float32 values to Double.
             # Restore the wire dtype after filling to keep four-byte budgets.

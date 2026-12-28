@@ -10,7 +10,8 @@ import ee
 import requests
 
 from . import aws_stac, cdse, imagery
-from .platforms import apply_platform_filter, validate_platform
+from .platforms import apply_platform_filter, aws_platform_value, cdse_platform_filter, validate_platform
+from .s2_products import s2_collection_id, s2_level_options
 
 MAX_SCENES = 20_000
 MAX_PAGES = 200
@@ -74,7 +75,8 @@ def _compute_gee(expression, deadline):
         return rpc.compute(expression)
 
 
-def _gee(dataset, geometry, start, end, platform, polarization, product, orbit_pass, relative_orbit):
+def _gee(dataset, geometry, start, end, platform, polarization, product, orbit_pass, relative_orbit,
+         *, s2_level=None):
     from . import main
     deadline = time.monotonic() + QUERY_SECONDS
     main._ensure_ee()
@@ -84,7 +86,7 @@ def _gee(dataset, geometry, start, end, platform, polarization, product, orbit_p
         from .s5p import product_metadata
         collection_ids = [product_metadata(product)['collection']]
     else:
-        collection_ids = {'sentinel2': [imagery.S2_COLLECTION],
+        collection_ids = {'sentinel2': [s2_collection_id(s2_level)],
                           'landsat': [imagery.L8_COLLECTION, imagery.L9_COLLECTION],
                           's1gee': [imagery.S1_COLLECTION], 'nicfi': [imagery.NICFI_COLLECTION],
                           'dynamic_world': [imagery.DYNAMIC_WORLD_COLLECTION]}[dataset]
@@ -130,12 +132,15 @@ def _gee(dataset, geometry, start, end, platform, polarization, product, orbit_p
         item['timestamp_ms'] / 1000, tz=dt.timezone.utc).isoformat(), cloud=item.get('cloud_pct')) for item in values]
 
 
-def _cdse(dataset, geometry, start, end, product_type):
+def _cdse(dataset, geometry, start, end, product_type, platform=None, *, s2_level=None):
     cdse._ensure_env()
+    platform_clause = cdse_platform_filter(dataset, platform)
+    s2_token = cdse._s2_name_token(s2_level) if dataset == 's2' else 'MSIL2A'
     selections = {
-        's2': ("Collection/Name eq 'SENTINEL-2'", "contains(Name,'MSIL2A')"),
+        's2': ("Collection/Name eq 'SENTINEL-2'", f"contains(Name,'{s2_token}')"),
         's1': ("Collection/Name eq 'SENTINEL-1'", "contains(Name,'_IW_GRDH_1')"),
         's1slc': ("Collection/Name eq 'SENTINEL-1'", "contains(Name,'_IW_SLC')"),
+        's1ocn': ("Collection/Name eq 'SENTINEL-1'", "contains(Name,'_OCN__2')"),
         's3': ("Collection/Name eq 'SENTINEL-3'", f"contains(Name,'_{product_type}_')"),
     }
     exclusive = (dt.date.fromisoformat(end) + dt.timedelta(days=1)).isoformat()
@@ -143,7 +148,7 @@ def _cdse(dataset, geometry, start, end, product_type):
     filt = ' and '.join((*selections[dataset],
         f'ContentDate/Start ge {start}T00:00:00.000Z',
         f'ContentDate/Start lt {exclusive}T00:00:00.000Z',
-        f"OData.CSC.Intersects(area=geography'SRID=4326;{polygon}')"))
+        f"OData.CSC.Intersects(area=geography'SRID=4326;{polygon}')")) + platform_clause
     params = {'$filter': filt, '$orderby': 'ContentDate/Start asc,Id asc', '$top': 1000,
               '$expand': 'Attributes', '$count': 'true'}
     url, seen_pages, rows = cdse._CATALOG_URL, set(), {}
@@ -177,10 +182,13 @@ def _cdse(dataset, geometry, start, end, product_type):
     raise InventoryIncomplete('Quá nhiều trang catalogue; hãy thu hẹp khoảng ngày.')
 
 
-def _aws(geometry, start, end):
+def _aws(geometry, start, end, platform=None, *, s2_level=None):
     aws_stac._load_extra_cas()
-    original = {'collections': [aws_stac._COLLECTION], 'intersects': geometry,
+    stac_platform = aws_platform_value(platform)
+    original = {'collections': [aws_stac.collection_for(s2_level)], 'intersects': geometry,
                 'datetime': f'{start}T00:00:00Z/{end}T23:59:59.999999Z', 'limit': 1000}
+    if stac_platform is not None:
+        original['query'] = {'platform': {'eq': stac_platform}}
     body, url, method = original, aws_stac._STAC_URL, 'POST'
     deadline, seen_pages, rows, expected = time.monotonic() + QUERY_SECONDS, set(), {}, None
     for _ in range(MAX_PAGES):
@@ -220,13 +228,14 @@ def _aws(geometry, start, end):
 
 def list_scenes(*, dataset, source, geometry, start, end, platform=None,
                 polarization='vvvh', product='NO2', product_type='OL_2_LFR',
-                orbit_pass=None, relative_orbit=None):
+                orbit_pass=None, relative_orbit=None, s2_level=None):
     if source == 'gee':
-        rows = _gee(dataset, geometry, start, end, platform, polarization, product, orbit_pass, relative_orbit)
+        rows = _gee(dataset, geometry, start, end, platform, polarization, product, orbit_pass, relative_orbit,
+                    **s2_level_options(s2_level))
     elif source == 'aws' and dataset in ('s2', 's2aws'):
-        rows = _aws(geometry, start, end)
-    elif source == 'cdse' and dataset in ('s2', 's1', 's1slc', 's3'):
-        rows = _cdse(dataset, geometry, start, end, product_type)
+        rows = _aws(geometry, start, end, platform=platform, **s2_level_options(s2_level))
+    elif source == 'cdse' and dataset in ('s2', 's1', 's1slc', 's1ocn', 's3'):
+        rows = _cdse(dataset, geometry, start, end, product_type, platform=platform, **s2_level_options(s2_level))
     else:
         raise ValueError('Nguồn này chưa hỗ trợ đếm ảnh.')
     unique = {row['asset_id']: row for row in rows}

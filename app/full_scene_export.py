@@ -13,6 +13,7 @@ from shapely import get_parts, make_valid, union_all
 from shapely.geometry import box, mapping, shape
 
 from . import imagery
+from .s2_products import is_l1c_asset
 from .cog_writer import write_cog
 from .download_models import DownloadSettings
 from .export_resources import (
@@ -126,7 +127,8 @@ def _export_native_scene(asset_id, image, destination, bands, reference_band, **
 @scene_bulk_export
 def export_full_scene(asset_id, dataset, destination: Path, *, s2_auxiliary_bands=None, s2_band_preset=None):
     image = imagery.load_timeseries_scene(asset_id, dataset)
-    bands = (imagery.s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset)
+    bands = (imagery.s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset,
+                                     s2_level='l1c' if is_l1c_asset(asset_id) else None)
              if dataset == 'sentinel2' else imagery.timeseries_source_metadata(dataset)['bands'])
     _export_native_scene(asset_id, image, destination, bands, _REFERENCE_BANDS[dataset])
 
@@ -164,7 +166,8 @@ def export_s2_province(asset_id, destination: Path, *, province_geometry, footpr
         footprint = ee.Image(asset_id).geometry().getInfo()
     geometry, windows, (out_width, out_height, out_transform) = _province_tiles(
         province_geometry, footprint, width, height, transform, crs)
-    bands = imagery.s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset)
+    bands = imagery.s2_export_bands(s2_auxiliary_bands, s2_band_preset=s2_band_preset,
+                                     s2_level='l1c' if is_l1c_asset(asset_id) else None)
     raw_bytes = out_width * out_height * len(bands) * 4
     _check_scene_disk(destination, raw_bytes, 'Insufficient disk space for province export')
 

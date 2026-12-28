@@ -6,12 +6,15 @@ from .task_files import TaskFileResponse
 from pydantic import ConfigDict
 
 from .timeseries import BusyError
+from .s2_products import s2_level_options
 from .vector_api import vector_area
 
 
 def batch_parameters(body):
     from . import main
     parameters = body.model_dump()
+    if body.s2_level is None:
+        parameters.pop('s2_level')
     rectangle = None
     if body.selection_mode == 'rectangle':
         rectangle = main._rectangle_model(body.center_lon,body.center_lat,body.width_m,body.height_m,body.rotation_deg)
@@ -24,7 +27,8 @@ def batch_parameters(body):
             raise HTTPException(422,'Chọn tọa độ tâm trước khi bắt đầu.')
         geometry, bbox = main.point_roi(body.lon,body.lat,body.radius_m,body.rotation_deg)
     parameters.update(main.timeseries_source_metadata(body.dataset, body.polarization, body.s2_auxiliary_bands,
-                                                     s2_band_preset=body.s2_band_preset))
+                                                     s2_band_preset=body.s2_band_preset,
+                                                     **s2_level_options(body.s2_level)))
     parameters.update(roi_geometry=deepcopy(geometry),bbox=vars(bbox),crs='EPSG:4326')
     if rectangle:
         parameters['rectangle'] = rectangle.model_dump()
