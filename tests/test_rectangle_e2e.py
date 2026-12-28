@@ -7,7 +7,7 @@ from unittest import mock
 import numpy as np
 import rasterio
 from affine import Affine
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 from rasterio.transform import from_origin
 
 from app import main
@@ -17,7 +17,7 @@ from app.imagery import SceneInfo
 
 class TestRectangleSearchToDownload(unittest.TestCase):
     def test_ui_shaped_requests_follow_returned_links_to_exact_raster_grid(self):
-        with tempfile.TemporaryDirectory() as temp, TestClient(main.app) as client:
+        with tempfile.TemporaryDirectory() as temp, local_client(main.app) as client:
             root = Path(temp)
             for dataset in ('sentinel2', 'landsat', 's1gee'):
                 for angle in (0, 25, 90, 360):

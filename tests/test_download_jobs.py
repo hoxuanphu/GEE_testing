@@ -141,11 +141,11 @@ class JobTests(unittest.TestCase):
         from app.download_pipeline import export_plan
         from app.download_models import DownloadSettings
         from dataclasses import asdict
-        from fastapi.testclient import TestClient
+        from tests.local_client import local_client
         from unittest import mock
         with tempfile.TemporaryDirectory() as root,mock.patch.object(main,'_DOWNLOADS_DIR',Path(root)), \
              mock.patch.object(main,'_download_service',None),mock.patch.dict('os.environ',{'GEE_DOWNLOAD_JOBS':'0'}), \
-             TestClient(main.app) as client:
+             local_client(main.app) as client:
             service=main._get_download_service()
             snapshot=selection(service.store)
             def runner(snapshot,store,**kwargs):

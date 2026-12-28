@@ -4,7 +4,7 @@ import unittest
 from contextlib import ExitStack
 from unittest import mock
 
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 
 from app import main
 from app.geo import Bbox
@@ -21,7 +21,7 @@ class TestSearchTiming(unittest.TestCase):
         self.scene = SceneInfo('sentinel2', 'collection', 'scene', '2026-10-01', 5, object())
         self.stack.enter_context(mock.patch.object(main, 'best_scene', return_value=self.scene))
         self.preview = self.stack.enter_context(mock.patch.object(main, 'preview_rgb', return_value='https://example.test/preview'))
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
         self.addCleanup(self.client.close)
         self.body = dict(dataset='sentinel2', lon=107, lat=10, radius_m=2000,
                          start_date='2026-10-01', end_date='2026-10-02')

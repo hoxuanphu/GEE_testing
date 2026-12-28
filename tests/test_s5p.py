@@ -5,7 +5,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 
 from app import main, s5p
 
@@ -22,7 +22,7 @@ class S5PTests(unittest.TestCase):
         for p in self.patches:
             p.start()
         # Route closures use the persistent application store; remove only our own snapshots below.
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
         self.search_ids = []
         self.body = dict(product='NO2', lon=106.5, lat=10.5, start_date='2026-01-01', end_date='2026-01-01')
         self.scene = dict(scene_id='20260101T010000_20260101T024000',

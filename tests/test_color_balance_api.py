@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 import rasterio
 from rasterio.transform import from_origin
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 
 from app import imagery, main
 from app.admin_boundaries import Province
@@ -49,7 +49,7 @@ class BalanceAPITests(unittest.TestCase):
                                crs='EPSG:4326', transform=from_origin(106, 11, 1, 1), nodata=np.nan) as dst:
                 dst.write(np.array([[.2, np.nan], [.3, .4]], dtype='float32'), 1)
         self.merge = self.stack.enter_context(mock.patch.object(main, 'merge_band_tiffs', side_effect=write))
-        self.client = self.stack.enter_context(TestClient(main.app))
+        self.client = self.stack.enter_context(local_client(main.app))
 
     def test_preview_download_freeze_same_image_and_write_tiff_provenance(self):
         result = self.client.post('/api/scene', json=BODY)

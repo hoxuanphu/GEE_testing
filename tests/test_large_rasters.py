@@ -236,7 +236,7 @@ class RasterOutputs(unittest.TestCase):
 
 
     def test_local_write_error_returns_detail_and_cleans_result(self):
-        from fastapi.testclient import TestClient
+        from tests.local_client import local_client
         from app import main
         from app.geo import point_roi
 
@@ -257,7 +257,7 @@ class RasterOutputs(unittest.TestCase):
              mock.patch.object(main, "merge_band_tiffs", side_effect=merge), \
              mock.patch.object(main, "download_geotiff", return_value=[]), \
              mock.patch.object(main, "warp_to_grid", side_effect=fail_warp):
-            client = TestClient(main.app, raise_server_exceptions=False)
+            client = local_client(main.app, raise_server_exceptions=False)
             response = client.get("/api/download/sentinel2", params=dict(
                 start_date="2026-01-01", end_date="2026-01-02", lon=107, lat=10,
                 radius_m=100, rotation_deg=30))

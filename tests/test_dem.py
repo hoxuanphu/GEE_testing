@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 from app import main, dem, imagery
 from app.geo import Bbox
 
@@ -13,7 +13,7 @@ class DEMTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
         self.addCleanup(self.client.close)
         self.image = MagicMock()
         self.image.reduceRegion.return_value.get.return_value.getInfo.return_value = 100

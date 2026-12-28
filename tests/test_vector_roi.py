@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.local_client import local_client
 from pydantic import ValidationError
 
 from app import main, imagery
@@ -65,7 +66,7 @@ class VectorROITests(unittest.TestCase):
         with mock.patch.object(main, '_ensure_ee'), mock.patch('ee.Geometry', return_value='exact'), \
                 mock.patch.object(main, 'best_scene_for_roi', return_value=scene), \
                 mock.patch.object(main, 'preview_rgb', return_value='preview'):
-            response = TestClient(main.app).post('/api/scene', json=self.body)
+            response = local_client(main.app).post('/api/scene', json=self.body)
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
         self.assertEqual(result['roi_geometry'], GEOMETRY)
@@ -86,7 +87,7 @@ class VectorROITests(unittest.TestCase):
                 mock.patch.object(main, 'merge_band_tiffs', side_effect=merge), \
                 mock.patch('app.vector_mask.mask_raster_to_polygon') as mask:
             params = {k:v for k,v in self.body.items() if k != 'dataset'}
-            response = TestClient(main.app).get('/api/download/sentinel2', params=params)
+            response = local_client(main.app).get('/api/download/sentinel2', params=params)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(mask.call_args.args[1], GEOMETRY)
         self.assertEqual(export.call_args.args[4], 'exact')

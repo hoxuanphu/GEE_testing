@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
 
-from fastapi.testclient import TestClient
+from tests.local_client import local_client
 from app import main
 
 
@@ -13,7 +13,7 @@ class TestEsriAPI(unittest.TestCase):
         self.service = Mock()
         self.patch = patch.object(main, '_esri_service', self.service)
         self.patch.start()
-        self.client = TestClient(main.app)
+        self.client = local_client(main.app)
 
     def tearDown(self):
         self.client.close()
@@ -65,7 +65,7 @@ class TestEsriAPI(unittest.TestCase):
 
     def test_lifespan_recovers_and_shuts_down(self):
         self.service._closed = False
-        with TestClient(main.app):
+        with local_client(main.app):
             self.service.recover.assert_called_once()
         self.service.shutdown.assert_called_once()
 

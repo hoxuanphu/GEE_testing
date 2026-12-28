@@ -18,7 +18,6 @@ from urllib.parse import urlencode
 
 import requests
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -26,6 +25,7 @@ from rasterio.errors import RasterioError
 from starlette.background import BackgroundTask
 
 from .request_timing import SearchTimingMiddleware, measure_call
+from .local_access import LocalAccessMiddleware
 from . import cdse, imagery, scene_thumbnails
 from .scene_snapshots import SceneSnapshots
 from .download_metrics import DownloadTimingMiddleware, measure as measure_download
@@ -205,13 +205,6 @@ async def export_queue_timeout(request,exc):
     from fastapi.responses import JSONResponse
     return JSONResponse({'code':'queue_timeout','detail':'Hàng đợi tải ảnh đã hết thời gian chờ; hãy thử lại sau.'},
                         status_code=503,headers={'Retry-After':'30'})
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -3474,5 +3467,6 @@ register_task_center(app, _timeseries_store, _batch_store, _frame_store,
                      lambda: _get_download_store() if (_DOWNLOADS_DIR / 'gee-downloads' / 'state.sqlite3').is_file() else None,
                      lambda: _batch_service, _get_download_service)
 app.include_router(local_provider_settings_router)
+app.add_middleware(LocalAccessMiddleware)
 
 app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="static")
