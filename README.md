@@ -23,7 +23,7 @@ git lfs install --local
 git lfs pull
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 ```
 
 Mở <http://127.0.0.1:8000>; tài liệu API tự sinh ở
@@ -69,9 +69,9 @@ khoản phải có quyền truy cập collection tương ứng. CDSE S3 dùng
 `Access_Key_S3` và `Secret_Key_S3`; các endpoint OData cũ dùng `CDSE_USERNAME`
 và `CDSE_PASSWORD`. Không đưa khóa hoặc mật khẩu vào Git.
 
-Đây là ứng dụng cho máy cục bộ hoặc môi trường tin cậy: job, snapshot và API
-chưa có xác thực/phân quyền người dùng. Cần bổ sung các cơ chế đó trước khi
-công khai qua mạng. `GET /api/health` báo trạng thái backend; `ee_initialized`
+API của bản desktop nhận yêu cầu từ trình duyệt cùng origin hoặc công cụ chạy
+trực tiếp trên loopback. Truy cập qua LAN hoặc reverse proxy cần triển khai
+cấu hình xác thực và phân quyền riêng. `GET /api/health` báo trạng thái backend. `ee_initialized`
 có thể là `false` cho tới khi một thao tác cần GEE được gọi.
 
 ## Giao diện
@@ -88,6 +88,15 @@ có thể là `false` cho tới khi một thao tác cần GEE được gọi.
 Thanh đầu trang cho phép chọn giao diện sáng, tối hoặc theo hệ thống. Trên màn
 hình hẹp, bảng thao tác nằm dưới bản đồ. Bản đồ nền và nguồn ảnh cần kết nối
 mạng; một cảnh giao ROI không đồng nghĩa toàn ROI có dữ liệu hoặc không có mây.
+
+Trong **Vùng quan tâm**, bấm **Xuất ROI GeoJSON** để lưu vùng đang chọn ở WGS84.
+Hỗ trợ vùng quanh điểm, chữ nhật xoay, khung GeoTIFF mẫu, địa giới và ROI vector
+đã áp dụng; giữ các lỗ và phần rời của polygon. Không cần tìm ảnh trước khi xuất.
+
+Trong danh sách kết quả, chọn mục ảnh để mở thumbnail lớn và các nút tải ngay
+dưới mục đó. Với ảnh đồng khung, chọn cảnh tự mở preview và đưa nút **Kiểm tra
+trước tải** cùng phần xác nhận tới ngay dưới ảnh; quy trình kiểm tra và xác nhận
+vẫn được áp dụng cho toàn bộ các cảnh đã chọn.
 
 ### Chọn vùng
 
@@ -127,14 +136,22 @@ Sản phẩm gồm TIFF và manifest, có thể tải từng ảnh hoặc ZIP kh
 
 | Nguồn / sản phẩm | Cách dùng và giới hạn chính |
 |---|---|
-| Sentinel-2 SR, Landsat 8/9 SR, Planet NICFI, Dynamic World qua GEE | Tìm, xem trước và xuất theo ROI được hỗ trợ. NICFI là composite theo kỳ của nguồn; Dynamic World là dữ liệu phân loại. |
+| Sentinel-2 L2A/L1C, Landsat 8/9 SR, Planet NICFI, Dynamic World qua GEE | Tìm, xem trước và xuất theo ROI được hỗ trợ. NICFI là composite theo kỳ của nguồn; Dynamic World là dữ liệu phân loại. |
 | Sentinel-1 SAR GEE | Tìm theo hướng bay và phân cực. Cảnh riêng lẻ có hai tùy chọn: tải theo vùng hoặc tải nguyên cảnh trên lưới gốc. Ảnh ghép nhiều cảnh tải theo vùng. Giá trị SAR giữ đơn vị dB của nguồn. |
 | Sentinel-1 GRD/SLC, Sentinel-2 L2A, Sentinel-3 CDSE | Tìm catalogue và tải tùy sản phẩm/quyền truy cập; ZIP là nguyên sản phẩm. Gợi ý cặp SLC chỉ hỗ trợ chọn dữ liệu InSAR, không tạo interferogram. |
+| Sentinel-1 IW RAW Level-0 CDSE | Tìm cảnh theo điểm hoặc tỉnh/thành phố và chọn theo hướng quỹ đạo. Nút **Tải RAW ZIP** đóng gói nguyên cây `.SAFE` từ CDSE S3 bằng khóa S3 đã cấu hình. Kết quả là dữ liệu radar thô Level-0. |
 | Sentinel-2 L2A AWS | Tìm catalogue và tải/cắt các band COG theo luồng được hỗ trợ. |
 | Sentinel-5P OFFL GEE | Tìm từng ảnh NO2, SO2, CO, CH4, O3, HCHO hoặc AAI; tải GeoTIFF một band cho từng ảnh. |
-| Umbra Open Data | Tìm cảnh SAR theo footprint và ngày UTC. Tải toàn cảnh GEC GeoTIFF và metadata từ S3 công khai. |
+| Umbra Open Data | Tìm và tải toàn cảnh GEC (GeoTIFF) hoặc SICD (NITF) cùng metadata. |
+| ICEYE Open Data | Tìm và tải toàn cảnh GRD, SLC hoặc CSI (Cloud Optimized GeoTIFF) cùng metadata. |
 | ALOS AW3D30, SRTM, Copernicus GLO-30 qua GEE | Tải DEM/DSM 30 m theo ROI; ALOS và Copernicus là DSM, không phải DTM đất trống. |
 | Esri World Imagery | Tải nền RGB dạng job theo điểm, chữ nhật, xã/phường hoặc bbox. Đây là ảnh mosaic hiển thị, không phải surface reflectance; không bảo đảm ngày chụp hay độ phân giải nguồn. |
+
+Với **Sentinel-2 GEE (10 m)**, chọn **Mức xử lý Sentinel-2 GEE** trong nhóm **Nguồn dữ liệu**.
+Mặc định là **L2A** (phản xạ bề mặt, `COPERNICUS/S2_SR_HARMONIZED`).
+**L1C** dùng phản xạ đỉnh khí quyển (`COPERNICUS/S2_HARMONIZED`) và có thêm band B10.
+L1C dùng QA60 khi có dữ liệu để mask mây trong ảnh ghép. Khi đồng khung L1C,
+thứ tự ít mây dựa trên tỷ lệ mây toàn tile và ảnh xuất giữ nguyên pixel mây.
 
 GeoTIFF Sentinel-1 GEE nhúng thông tin cảnh nguồn trong `SAR_SOURCES`, gồm mã cảnh,
 thời điểm chụp, vệ tinh, hướng bay, quỹ đạo và phân cực khi GEE cung cấp. Ảnh ghép
@@ -152,20 +169,40 @@ GeoTIFF giữ giá trị và mask của sản phẩm. Phần giao ROI vẫn có 
 pixel hợp lệ. Quyền truy cập và điều khoản sử dụng dữ liệu do từng nhà cung cấp
 quy định.
 
+### ICEYE Open Data
+
+Chọn **ICEYE Open Data (SAR)**, bấm **Tạo danh mục ICEYE** và chọn GRD
+(ảnh cường độ), SLC (ảnh phức có pha) hoặc CSI (ảnh màu). Bấm **Tìm ảnh ICEYE**
+để tìm các cảnh giao ROI có tệp tương ứng. Ảnh xem trước dùng Quicklook hoặc GRD
+cùng cảnh. Tệp tải giữ tên gốc trên S3. Dữ liệu theo CC BY 4.0, cần ghi công
+ICEYE. [AWS Open Data Registry](https://registry.opendata.aws/iceye-opendata/)
+
 ### Umbra Open Data
 
 Trong **Khám phá**, chọn **Umbra Open Data (SAR)**. Lần đầu, bấm **Tạo danh
 mục Umbra** và chờ trạng thái đồng bộ hoàn tất. Ứng dụng lưu chỉ mục metadata
 trong thư mục `umbra/` dưới `GEE_DOWNLOADS_DIR`. Không cần tài khoản AWS.
+Với danh mục cũ chỉ có GEC, bấm **Cập nhật danh mục Umbra** một lần để thêm
+SICD. Chọn SICD để tải ảnh phức NITF. Ảnh xem trước dùng GEC cùng cảnh khi có.
 Ở những lần sau, dùng **Cập nhật danh mục Umbra** để lấy các cảnh mới. Nếu cập
 nhật gặp lỗi, trạng thái sẽ cho biết khi ứng dụng đang dùng danh mục trước đó.
 
-Chọn ROI và khoảng ngày, sau đó bấm **Tìm ảnh Umbra**. Ngày đầu và cuối đều
-được tính theo UTC. Kết quả hiện footprint, kích thước tệp, vệ tinh, phân cực
+Chọn ROI, sau đó bấm **Tìm ảnh Umbra** để tìm trên toàn bộ danh mục đã đồng bộ.
+Kết quả hiện footprint, kích thước tệp, vệ tinh, phân cực
 và độ phân giải SAR khi có metadata. Ảnh xem trước phụ thuộc thumbnail hoặc
 overview COG của cảnh. **Tải toàn cảnh GEC** giữ tệp GeoTIFF nguồn, kể cả phần
 nằm ngoài ROI. Có thể theo dõi hoặc hủy trong **Tiến trình tải**, và lấy JSON
 kèm theo bằng **Tải metadata**.
+
+Với API Umbra, mở `download_url` và theo chuyển hướng `307` để bắt đầu một
+lượt riêng, ví dụ dùng `curl.exe -L`. Sau khi hủy, mở lại link ban đầu để tạo
+lượt mới. URL có mã của lượt đã hủy trả `409`.
+
+Máy chủ tải tối đa 4 ảnh Umbra đồng thời, mỗi ảnh tối đa 4 phần song song
+và dùng chung 12 luồng đọc nền. Máy chủ kiểm tra ETag và vị trí từng phần,
+tự kết nối lại từ byte còn thiếu khi đọc chậm hoặc mất kết nối. Nếu trình
+duyệt còn giữ tệp dở và gửi `Range`, máy chủ hỗ trợ tải tiếp. Mở lại liên kết
+mà không gửi `Range` sẽ tải từ đầu.
 
 Độ phủ và lịch chụp phụ thuộc danh mục công khai của Umbra. Một cảnh giao ROI
 có thể chỉ phủ một phần vùng. Dữ liệu theo CC BY 4.0, cần ghi công Umbra khi
@@ -242,6 +279,8 @@ tính. Khi tải từ danh sách cảnh GEE hoặc tải nguyên cảnh Sentinel
 hiển thị số tile đã tải, bước chờ ghép, ghép GeoTIFF và gửi tệp. Khi cảnh trước
 bắt đầu ghép, cảnh kế tiếp có thể tải tile. Máy chủ giới hạn một cảnh đang tải
 và một cảnh đang ghép hoặc gửi, đồng thời kiểm tra dung lượng cho cả hai cảnh.
+Lượt tải trực tiếp từ danh sách cảnh GEE dọn bản TIFF tạm ở backend sau khi
+gửi hoặc khi lượt tải dừng. Lưu kết quả cần giữ ở thư mục tải của trình duyệt.
 
 Có thể yêu cầu hủy lượt tải trực tiếp trong tab. Nếu đang chờ một yêu cầu GEE
 phản hồi, máy chủ có thể cần đợi yêu cầu đó trả về hoặc hết thời gian chờ rồi

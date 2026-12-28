@@ -7,6 +7,15 @@ có thể đã thay đổi; không dùng chúng làm bằng chứng rằng phiê
 được nghiệm thu. Trước khi chạy kiểm thử, tham khảo README hiện tại và đặt
 `GEE_DOWNLOADS_DIR` vào thư mục tạm riêng.
 
+## Xuất ROI và thao tác danh sách ảnh ngày 2026-12-02
+
+- Thêm **Xuất ROI GeoJSON** trong **Vùng quan tâm**, xuất vùng hiện tại ở WGS84,
+  giữ góc xoay, lỗ và các phần rời; không phụ thuộc kết quả tìm ảnh.
+- Danh sách catalogue và nguồn ảnh mở thumbnail lớn với liên kết tải của chính
+  mục đang chọn. Sentinel-1 chuyển preview và nút tải đến ngay mục được chọn.
+- Ảnh đồng khung tự mở preview khi chọn cảnh, đưa kiểm tra và xác nhận tải ngay
+  dưới preview; giữ snapshot, thứ tự nguồn và bước xác nhận trước khi tạo job.
+
 ## Các mốc trong Git
 
 Các mốc dưới đây lấy từ lịch sử commit của repository; xem `git log` để biết
