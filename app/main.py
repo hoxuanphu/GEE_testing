@@ -37,6 +37,7 @@ from .timeseries_batches import BatchStore, BatchService
 from .timeseries_batch_api import register_batch_routes
 from .imagery import list_timeseries_scenes, timeseries_source_metadata
 from .timeseries_metadata import search_failure
+from .tasking import router as tasking_router
 
 from .cdse import (
     build_pairs,
@@ -3474,6 +3475,7 @@ register_task_center(app, _timeseries_store, _batch_store, _frame_store,
                      lambda: _get_download_store() if (_DOWNLOADS_DIR / 'gee-downloads' / 'state.sqlite3').is_file() else None,
                      lambda: _batch_service, _get_download_service)
 app.include_router(local_provider_settings_router)
+app.include_router(tasking_router)
 app.add_middleware(LocalAccessMiddleware)
 
 app.mount("/", StaticFiles(directory=str(_STATIC_DIR), html=True), name="static")
