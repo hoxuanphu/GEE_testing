@@ -34,6 +34,7 @@ import requests
 from PIL import Image
 
 from .ee_session import _load_dotenv, _load_extra_cas
+from .platforms import cdse_platform_filter
 from .provider_credentials import active_credentials
 
 _TOKEN_URL = (
@@ -42,6 +43,9 @@ _TOKEN_URL = (
 )
 _CATALOG_URL = "https://catalogue.dataspace.copernicus.eu/odata/v1/Products"
 _ODATA_UUID = re.compile(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}')
+_S1_SIBLING_RE = re.compile(
+    r'^(S1[A-D])_[A-Z0-9]{2}_(?:OCN__2|RAW__0)[A-Z0-9_]{2,4}_\d{8}T\d{6}_\d{8}T\d{6}_(\d{6})_([0-9A-F]{6})_'
+)
 _QUICKLOOK_MAX_BYTES = 8 * 1024 * 1024
 _QUICKLOOK_MAX_PIXELS = 16_000_000
 _DOWNLOAD_URL = (
@@ -89,34 +93,100 @@ def thumbnail_path(product_id):
     return None
 
 
-@lru_cache(maxsize=64)
-def scene_thumbnail(product_id):
-    """Read only the public quicklook of a CDSE product, without downloading it."""
-    if not thumbnail_path(product_id):
-        raise LookupError('Invalid CDSE product ID')
+def _quicklook_asset_id(assets) -> str | None:
+    asset_id = next(
+        (a.get('Id') for a in (assets or []) if isinstance(a, dict) and a.get('Type') == 'QUICKLOOK'),
+        None,
+    )
+    if isinstance(asset_id, str) and _ODATA_UUID.fullmatch(asset_id):
+        return asset_id
+    return None
+
+
+def _get_with_retry(url: str, **kwargs):
+    last_exc = None
+    for attempt in range(2):
+        try:
+            return requests.get(url, **kwargs)
+        except requests.RequestException as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.4)
+    raise last_exc
+
+
+def _sibling_s1_quicklook_asset(product_name: str, timeout: tuple[int, int]) -> str | None:
+    match = _S1_SIBLING_RE.match(product_name or '')
+    if not match:
+        return None
+    sat, orbit, datatake = match.groups()
+    filt = (
+        "Collection/Name eq 'SENTINEL-1' and "
+        f"startswith(Name,'{sat}_') and "
+        f"contains(Name,'_{orbit}_{datatake}_') and "
+        "(contains(Name,'_GRDH_1') or contains(Name,'_GRDM_1') or contains(Name,'_SLC__1'))"
+    )
+    with _get_with_retry(
+        _CATALOG_URL,
+        params={'$filter': filt, '$expand': 'Assets', '$top': 5},
+        timeout=timeout,
+        allow_redirects=False,
+    ) as response:
+        response.raise_for_status()
+        candidates = response.json().get('value') or []
+    for item in candidates:
+        if asset_id := _quicklook_asset_id(item.get('Assets')):
+            return asset_id
+    return None
+
+
+@lru_cache(maxsize=256)
+def _quicklook_bytes(product_id: str) -> bytes:
+    """Fetch raw quicklook bytes for a CDSE product once and cache in memory."""
     _ensure_env()
-    timeout = (4, 10)
-    with requests.get(f'{_CATALOG_URL}({product_id})', params={'$expand': 'Assets'},
-                      timeout=timeout, allow_redirects=False) as response:
+    timeout = (8, 20)
+    with _get_with_retry(
+        f'{_CATALOG_URL}({product_id})',
+        params={'$expand': 'Assets'},
+        timeout=timeout,
+        allow_redirects=False,
+    ) as response:
         if response.status_code == 404:
             raise LookupError('CDSE product not found')
         response.raise_for_status()
-        assets = response.json().get('Assets') or []
-    asset_id = next((a.get('Id') for a in assets if isinstance(a, dict) and a.get('Type') == 'QUICKLOOK'), None)
-    if not isinstance(asset_id, str) or not _ODATA_UUID.fullmatch(asset_id):
+        meta = response.json()
+    asset_id = _quicklook_asset_id(meta.get('Assets'))
+    if asset_id is None and isinstance(meta.get('Name'), str):
+        asset_id = _sibling_s1_quicklook_asset(meta['Name'], timeout)
+    if asset_id is None:
         raise LookupError('No CDSE quicklook')
-    with requests.get(_QUICKLOOK_URL.format(asset_id=asset_id), timeout=timeout, stream=True,
-                      allow_redirects=False) as response:
+    with _get_with_retry(
+        _QUICKLOOK_URL.format(asset_id=asset_id),
+        timeout=timeout,
+        stream=True,
+        allow_redirects=False,
+    ) as response:
         response.raise_for_status()
         content = bytearray()
         for chunk in response.iter_content(32768):
             content.extend(chunk)
             if len(content) > _QUICKLOOK_MAX_BYTES:
                 raise ValueError('CDSE quicklook exceeds size limit')
+    return bytes(content)
+
+
+@lru_cache(maxsize=256)
+def scene_thumbnail(product_id, max_size: int = 192):
+    """Read only the public quicklook of a CDSE product, without downloading it."""
+    if not thumbnail_path(product_id):
+        raise LookupError('Invalid CDSE product ID')
+    if max_size not in (192, 512):
+        raise ValueError('Invalid thumbnail size')
+    content = _quicklook_bytes(product_id)
     with Image.open(io.BytesIO(content), formats=('JPEG', 'PNG')) as image:
         if image.width * image.height > _QUICKLOOK_MAX_PIXELS:
             raise ValueError('CDSE quicklook exceeds pixel limit')
-        image.thumbnail((192, 192))
+        image.thumbnail((max_size, max_size))
         output = io.BytesIO()
         image.convert('RGBA').save(output, format='PNG')
     return 'image/png', output.getvalue()
@@ -187,6 +257,8 @@ def _normalize_product(p: dict, with_metadata: bool) -> dict:
     with_metadata=True (SLC): thêm các trường Attributes (thiếu -> None).
     with_metadata=False (GRD): giữ đúng response cũ {id, name, date, ...}.
     """
+    from .zip_queue import remember_size
+    remember_size(p["Id"], p.get("ContentLength"))
     timestamp = (p.get("ContentDate") or {}).get("Start")
     product = {
         "id": p["Id"],
@@ -245,6 +317,14 @@ def _fetch_products(params: dict, wanted: int, expand: bool) -> list[dict]:
     return out
 
 
+def _s2_name_token(s2_level: str | None = None) -> str:
+    if s2_level is None or s2_level == "l2a":
+        return "MSIL2A"
+    if s2_level == "l1c":
+        return "MSIL1C"
+    raise ValueError("s2_level phải là 'l2a' hoặc 'l1c'.")
+
+
 def search_s2(
     lon: float,
     lat: float,
@@ -253,14 +333,18 @@ def search_s2(
     max_results: int = 50,
     cloud_max: float | None = None,
     cloud_min: float | None = None,
+    platform: str | None = None,
+    s2_level: str | None = None,
 ) -> list[dict]:
-    """Search Sentinel-2 L2A (surface reflectance) products covering (lon, lat).
+    """Search Sentinel-2 L2A or L1C products covering (lon, lat).
 
     Ưu tiên sản phẩm _COG.SAFE (GeoTIFF COG, nhỏ ~25%) trong kết quả.
     cloud_max: lọc theo Cloud Cover attribute (0-100) nếu được cung cấp.
     Trả về newest-first: {id, name, date, size_gb, online, cog, tile, cloud_pct}.
     """
     _ensure_env()
+    platform_clause = cdse_platform_filter("s2", platform)
+    level_token = _s2_name_token(s2_level)
     d = 0.02
     west, east = lon - d, lon + d
     south, north = lat - d, lat + d
@@ -271,12 +355,12 @@ def search_s2(
     )
     filt = (
         "Collection/Name eq 'SENTINEL-2' and "
-        "contains(Name,'MSIL2A') and "
+        f"contains(Name,'{level_token}') and "
         f"ContentDate/Start ge {start_date}T00:00:00.000Z and "
         f"ContentDate/Start le {end_date}T23:59:59.999Z and "
         f"OData.CSC.Intersects(area=geography'SRID=4326;{polygon}')"
     )
-    filt += _cloud_bounds(cloud_min, cloud_max)
+    filt += platform_clause + _cloud_bounds(cloud_min, cloud_max)
     params = {
         "$filter": filt,
         "$orderby": "ContentDate/Start desc",
@@ -312,20 +396,24 @@ def search_s2_area(
     cloud_max: float | None = None,
     max_results: int = 300,
     cloud_min: float | None = None,
+    platform: str | None = None,
+    s2_level: str | None = None,
 ) -> list[dict]:
-    """Search S2 L2A products intersecting a bbox (province mode).
+    """Search S2 L2A or L1C products intersecting a bbox (province mode).
 
     Trả về danh sách có trường `tile` (MGRS) để UI nhóm cảnh theo tile.
     """
     _ensure_env()
+    platform_clause = cdse_platform_filter("s2", platform)
+    level_token = _s2_name_token(s2_level)
     filt = (
         "Collection/Name eq 'SENTINEL-2' and "
-        "contains(Name,'MSIL2A') and "
+        f"contains(Name,'{level_token}') and "
         f"ContentDate/Start ge {start_date}T00:00:00.000Z and "
         f"ContentDate/Start le {end_date}T23:59:59.999Z and "
         f"OData.CSC.Intersects(area=geography'SRID=4326;{_bbox_wkt(bbox)}')"
     )
-    filt += _cloud_bounds(cloud_min, cloud_max)
+    filt += platform_clause + _cloud_bounds(cloud_min, cloud_max)
     params = {"$filter": filt, "$orderby": "ContentDate/Start desc"}
     value = _fetch_products(params, max_results, expand=True)
     products = []
@@ -345,30 +433,11 @@ def search_s1_area(
     end_date: str,
     product_kind: str = "GRD",
     max_results: int = 300,
+    platform: str | None = None,
 ) -> list[dict]:
-    """Search Sentinel-1 GRD/SLC products intersecting a bbox (province mode)."""
-    _ensure_env()
-    if product_kind not in ("GRD", "SLC"):
-        raise ValueError(f"Unknown product_kind: {product_kind}")
-    name_filter = "_IW_GRDH_1" if product_kind == "GRD" else "_IW_SLC"
-    filt = (
-        "Collection/Name eq 'SENTINEL-1' and "
-        f"contains(Name,'{name_filter}') and "
-        f"ContentDate/Start ge {start_date}T00:00:00.000Z and "
-        f"ContentDate/Start le {end_date}T23:59:59.999Z and "
-        f"OData.CSC.Intersects(area=geography'SRID=4326;{_bbox_wkt(bbox)}')"
-    )
-    params = {"$filter": filt, "$orderby": "ContentDate/Start desc"}
-    expand = product_kind == "SLC"
-    try:
-        value = _fetch_products(params, max_results, expand=expand)
-    except requests.HTTPError:
-        if not expand:
-            raise
-        value = _fetch_products(params, max_results, expand=False)
-    return [
-        _normalize_product(p, with_metadata=(product_kind == "SLC")) for p in value
-    ]
+    """Search Sentinel-1 IW products intersecting a bbox."""
+    products = _search_s1_catalogue(_bbox_wkt(bbox), start_date, end_date, product_kind, max_results, platform=platform)
+    return [_normalize_product(p, with_metadata=product_kind != "GRD") for p in products]
 
 
 def search_s3_area(
@@ -377,6 +446,7 @@ def search_s3_area(
     end_date: str,
     product_type: str = "OL_2_LFR",
     max_results: int = 200,
+    platform: str | None = None,
 ) -> list[dict]:
     """Search Sentinel-3 products intersecting a bbox (province mode)."""
     _ensure_env()
@@ -385,12 +455,14 @@ def search_s3_area(
             f"Unknown S3 product_type: {product_type}. "
             f"Chọn một trong {sorted(_S3_PRODUCT_TYPES)}"
         )
+    platform_clause = cdse_platform_filter("s3", platform)
     filt = (
         "Collection/Name eq 'SENTINEL-3' and "
         f"contains(Name,'_{product_type}_') and "
         f"ContentDate/Start ge {start_date}T00:00:00.000Z and "
         f"ContentDate/Start le {end_date}T23:59:59.999Z and "
         f"OData.CSC.Intersects(area=geography'SRID=4326;{_bbox_wkt(bbox)}')"
+        f"{platform_clause}"
     )
     params = {"$filter": filt, "$orderby": "ContentDate/Start desc"}
     value = _fetch_products(params, max_results, expand=False)
@@ -404,6 +476,7 @@ def search_s3(
     end_date: str,
     product_type: str = "OL_2_LFR",
     max_results: int = 50,
+    platform: str | None = None,
 ) -> list[dict]:
     """Search Sentinel-3 products covering (lon, lat).
 
@@ -416,6 +489,7 @@ def search_s3(
             f"Unknown S3 product_type: {product_type}. "
             f"Chọn một trong {sorted(_S3_PRODUCT_TYPES)}"
         )
+    platform_clause = cdse_platform_filter("s3", platform)
     d = 0.05  # footprint S3 lớn (~1400 km swath) nên bbox thoải mái hơn
     west, east = lon - d, lon + d
     south, north = lat - d, lat + d
@@ -430,6 +504,7 @@ def search_s3(
         f"ContentDate/Start ge {start_date}T00:00:00.000Z and "
         f"ContentDate/Start le {end_date}T23:59:59.999Z and "
         f"OData.CSC.Intersects(area=geography'SRID=4326;{polygon}')"
+        f"{platform_clause}"
     )
     params = {
         "$filter": filt,
@@ -446,11 +521,11 @@ def _search_s1_products(
     end_date: str,
     product_kind: str,
     max_results: int = 50,
+    platform: str | None = None,
 ) -> list[dict]:
-    """Query OData cho GRD/SLC covering (lon, lat), trả product OData thô."""
-    _ensure_env()
-    if product_kind not in ("GRD", "SLC"):
-        raise ValueError(f"Unknown product_kind: {product_kind}")
+    """Query Sentinel-1 products near (lon, lat), returning raw OData records."""
+    if product_kind == "RAW":
+        return _search_s1_catalogue(f"POINT({lon} {lat})", start_date, end_date, product_kind, max_results, platform=platform)
     # Vùng quan tâm: bbox nhỏ quanh điểm (cảnh S1 rộng ~250 km nên luôn phủ)
     d = 0.02
     west, east = lon - d, lon + d
@@ -461,21 +536,46 @@ def _search_s1_products(
         f"{west:.5f} {south:.5f}))"
     )
 
-    name_filter = "_IW_GRDH_1" if product_kind == "GRD" else "_IW_SLC"
+    return _search_s1_catalogue(polygon, start_date, end_date, product_kind, max_results, platform=platform)
+
+
+def _search_s1_catalogue(
+    geometry_wkt: str,
+    start_date: str,
+    end_date: str,
+    product_kind: str,
+    max_results: int,
+    platform: str | None = None,
+) -> list[dict]:
+    _ensure_env()
+    platform_clause = cdse_platform_filter("s1", platform)
+    if product_kind == "RAW":
+        product_filter = (
+            "Attributes/OData.CSC.StringAttribute/any(a:a/Name eq 'productType' "
+            "and a/OData.CSC.StringAttribute/Value eq 'IW_RAW__0S') and Online eq true"
+        )
+    elif product_kind == "OCN":
+        product_filter = "contains(Name,'_OCN__2')"
+    elif product_kind in ("GRD", "SLC"):
+        name_filter = "_IW_GRDH_1" if product_kind == "GRD" else "_IW_SLC"
+        product_filter = f"contains(Name,'{name_filter}')"
+    else:
+        raise ValueError(f"Unknown product_kind: {product_kind}")
+
     filt = (
         "Collection/Name eq 'SENTINEL-1' and "
-        f"contains(Name,'{name_filter}') and "
+        f"{product_filter} and "
         f"ContentDate/Start ge {start_date}T00:00:00.000Z and "
         f"ContentDate/Start le {end_date}T23:59:59.999Z and "
-        f"OData.CSC.Intersects(area=geography'SRID=4326;{polygon}')"
+        f"OData.CSC.Intersects(area=geography'SRID=4326;{geometry_wkt}')"
+        f"{platform_clause}"
     )
     params = {
         "$filter": filt,
         "$orderby": "ContentDate/Start desc",
     }
-    # GRD giữ đúng query cũ (không expand); SLC cần Attributes cho pair matching,
-    # fallback bỏ expand nếu catalogue từ chối.
-    expand = product_kind == "SLC"
+    # SLC and RAW use orbit metadata when the catalogue returns it.
+    expand = product_kind != "GRD"
     try:
         value = _fetch_products(params, max_results, expand=expand)
     except requests.HTTPError:
@@ -491,13 +591,14 @@ def search_s1(
     start_date: str,
     end_date: str,
     max_results: int = 50,
+    platform: str | None = None,
 ) -> list[dict]:
     """Search Sentinel-1 IW GRDH products covering (lon, lat).
 
     Dates are inclusive YYYY-MM-DD. Returns newest-first list of dicts:
     {id, name, date, size_gb, online, cog}.
     """
-    value = _search_s1_products(lon, lat, start_date, end_date, "GRD", max_results)
+    value = _search_s1_products(lon, lat, start_date, end_date, "GRD", max_results, platform=platform)
     return [_normalize_product(p, with_metadata=False) for p in value]
 
 
@@ -507,6 +608,7 @@ def search_s1_slc(
     start_date: str,
     end_date: str,
     max_results: int = 100,
+    platform: str | None = None,
 ) -> list[dict]:
     """Search Sentinel-1 IW SLC products covering (lon, lat) — InSAR-ready.
 
@@ -515,7 +617,33 @@ def search_s1_slc(
     orbit_direction/pass, polarization, slice_number, total_slices.
     Trường catalogue không trả về là None.
     """
-    value = _search_s1_products(lon, lat, start_date, end_date, "SLC", max_results)
+    value = _search_s1_products(lon, lat, start_date, end_date, "SLC", max_results, platform=platform)
+    return [_normalize_product(p, with_metadata=True) for p in value]
+
+
+def search_s1_raw(
+    lon: float,
+    lat: float,
+    start_date: str,
+    end_date: str,
+    max_results: int = 50,
+    platform: str | None = None,
+) -> list[dict]:
+    """Return online Sentinel-1 IW Level-0 products covering the selected point."""
+    value = _search_s1_products(lon, lat, start_date, end_date, "RAW", max_results, platform=platform)
+    return [_normalize_product(p, with_metadata=True) for p in value]
+
+
+def search_s1_ocn(
+    lon: float,
+    lat: float,
+    start_date: str,
+    end_date: str,
+    max_results: int = 50,
+    platform: str | None = None,
+) -> list[dict]:
+    """Search Sentinel-1 Level-2 OCN (Ocean) products covering (lon, lat)."""
+    value = _search_s1_products(lon, lat, start_date, end_date, "OCN", max_results, platform=platform)
     return [_normalize_product(p, with_metadata=True) for p in value]
 
 
@@ -732,6 +860,16 @@ def list_s2_bands(product_id: str) -> dict:
                 for b in bands
                 if b["Name"].endswith(".jp2")
             ]
+    direct_jp2 = [
+        {
+            "name": b["Name"],
+            "size_mb": round((b.get("ContentLength") or 0) / 1e6, 1),
+        }
+        for b in img
+        if b["Name"].endswith(".jp2")
+    ]
+    if direct_jp2:
+        resolutions["IMG_DATA"] = direct_jp2
     return {"safe": safe, "granule": granule, "resolutions": resolutions}
 
 
@@ -751,15 +889,16 @@ def download_s2_band_file(
     }
     if band_filename not in known:
         raise ValueError(
-            f"Band '{band_filename}' không có trong product (R10m/R20m/R60m)"
+            f"Band '{band_filename}' không có trong product (R10m/R20m/R60m/IMG_DATA)"
         )
     if resolution not in info["resolutions"]:
         raise ValueError(f"Resolution '{resolution}' không hợp lệ")
 
-    url = _node_value_url(
-        product_id,
-        [info["safe"], "GRANULE", info["granule"], "IMG_DATA", resolution, band_filename],
-    )
+    node_path = [info["safe"], "GRANULE", info["granule"], "IMG_DATA"]
+    if resolution != "IMG_DATA":
+        node_path.append(resolution)
+    node_path.append(band_filename)
+    url = _node_value_url(product_id, node_path)
     token = get_token()
     resp = requests.get(
         url,
