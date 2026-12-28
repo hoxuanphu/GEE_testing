@@ -7,6 +7,8 @@
   const SUCCESS = new Set(['completed', 'succeeded', 'success']);
   const labels = {queued:'Đang chờ', running:'Đang xử lý', cancelling:'Đang hủy', cancelled:'Đã hủy', completed:'Hoàn tất', partial:'Hoàn tất một phần', failed:'Thất bại', interrupted:'Bị gián đoạn', pending:'Chưa xử lý', succeeded:'Thành công', success:'Thành công'};
   const selected = new Map();
+  const sceneViews = new Map();
+  let inlineScene = null;
   const dateHome = get('dateSelection').parentElement;
   const dateNext = get('dateSelection').nextElementSibling;
   const best = () => get('mfResultMode').value === 'best';
@@ -21,6 +23,7 @@
   const mode = () => get('selection_mode').value === 'reference' || get('selection_mode').value === 'rectangle' && selection.getSource() === 'reference';
   let previousMode = get('selection_mode').value, platformDataset = null;
   const sar = () => get('dataset').value === 's1gee';
+  const l1c = () => window.S2Layers?.levelRequest?.().s2_level === 'l1c';
   const text = value => value == null ? 'N/A' : String(value);
   const pct = value => value == null || !Number.isFinite(Number(value)) ? 'N/A' : `${Number(value).toFixed(2)}%`;
   const node = (tag, content, className) => {
@@ -45,6 +48,7 @@
     coverage_estimated_20m:'Độ phủ là ước lượng trên toàn ROI ở độ phân giải 20 m; kiểm chứng coverage thực sau tải.',
     coverage_estimated_100m:'Độ phủ là ước lượng trên toàn ROI ở độ phân giải 100 m; kiểm chứng coverage thực sau tải.',
     grid_alignment_is_not_coregistration:'Đồng lưới không bảo đảm đồng đăng ký đối tượng giữa các ảnh.',
+    l1c_tile_cloud_only:'L1C dùng tỷ lệ mây toàn tile để xếp hạng cảnh.',
     scl_does_not_guarantee_haze_free:'SCL không bảo đảm ảnh không có sương hoặc mây mỏng, kể cả khi mây SCL là 0%.',
     native_resolution_10_20_60m:'Các band Sentinel-2 có độ phân giải gốc 10/20/60 m; nội suy không tăng chi tiết ảnh.'
   };
@@ -143,6 +147,8 @@
     controls();
   }
   function invalidateSearch() {
+    restoreSelectionControls();
+    sceneViews.clear();
     if (snapshot) window.ResultFootprints?.clear();
     searchVersion++;
     searchController?.abort();
@@ -190,8 +196,9 @@
     if (typeof rectangleEditor !== 'undefined') rectangleEditor.setActive(rectangle && selection.getSource() === 'manual');
     syncPlatform();
     get('mfS1Options').hidden = !sar();
-    get('mfSort').options[0].textContent = sar() ? 'Ưu tiên ngày và quỹ đạo SAR' : 'Ít mây + bóng trong ROI nhất';
-    get('mfS2Options').hidden = sar();
+    get('mfSort').options[0].textContent = sar() ? 'Ưu tiên ngày và quỹ đạo SAR' :
+      l1c() ? 'Ít mây toàn tile nhất' : 'Ít mây + bóng trong ROI nhất';
+    get('mfS2Options').hidden = sar() || l1c();
     get('mfS2ExportOptions').hidden = sar();
     get('mfMinCoverage').disabled = get('mfAllowPartial').checked;
     if (dateHome) {
@@ -209,14 +216,26 @@
     syncGrid();
     controls();
   }
+  const PLATFORM_CONFIG = {
+    s1gee: ['1', ['A','B','C','D']],
+    s1: ['1', ['A','B','C','D']],
+    s1slc: ['1', ['A','B','C','D']],
+    s1ocn: ['1', ['A','B','C','D']],
+    s1raw: ['1', ['A','B','C','D']],
+    sentinel2: ['2', ['A','B','C']],
+    s2: ['2', ['A','B','C']],
+    s2aws: ['2', ['A','B','C']],
+    s3: ['3', ['A','B']],
+  };
   function syncPlatform() {
     const dataset = get('dataset').value;
-    get('mfPlatformSelection').hidden = !['s1gee', 'sentinel2'].includes(dataset) || !mode() && get('time_series_enabled').checked;
-    if (platformDataset === dataset) return;
+    const config = PLATFORM_CONFIG[dataset];
+    get('mfPlatformSelection').hidden = !config || !mode() && get('time_series_enabled').checked;
+    if (!config || platformDataset === dataset) return;
     platformDataset = dataset;
-    const codes = dataset === 's1gee' ? ['A','B','C','D'] : ['A','B','C'];
+    const [series, codes] = config;
     const options = ['', ...codes].map(code => {
-      const option = node('option', code ? `Sentinel-${dataset === 's1gee' ? '1' : '2'}${code}` : 'Tất cả');
+      const option = node('option', code ? `Sentinel-${series}${code}` : 'Tất cả');
       option.value = code; return option;
     });
     get('mfPlatform').replaceChildren(...options);
@@ -241,6 +260,10 @@
     details.append(node('summary', 'Footprint WGS84 (toàn khung raster)'));
     details.append(node('pre', JSON.stringify(reference.footprint_geojson, null, 2)));
     target.append(details);
+    const areaKm2 = window.RoiArea?.geometryAreaKm2(reference.footprint_geojson);
+    if (areaKm2 != null) {
+      target.append(node('p', `Diện tích ROI: ${window.RoiArea.formatKm2(areaKm2)}`, 'hint'));
+    }
     warnings(target, reference.warnings);
   }
   async function upload() {
@@ -306,7 +329,7 @@
   function searchBody() {
     if (!reference) invalid('Upload GeoTIFF mẫu và chờ đọc metadata trước.', 'mfFile');
     const dataset = get('dataset').value;
-    if (!['sentinel2', 's1gee'].includes(dataset)) invalid('Đồng khung chỉ hỗ trợ Sentinel-2 SR GEE hoặc Sentinel-1 SAR GEE. Hãy đổi nguồn.', 'dataset');
+    if (!['sentinel2', 's1gee'].includes(dataset)) invalid('Đồng khung chỉ hỗ trợ Sentinel-2 GEE hoặc Sentinel-1 SAR GEE. Hãy đổi nguồn.', 'dataset');
     const start = dateValue('start_date', true), end = dateValue('end_date', true);
     const days = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
     if (days < 1 || days > 366) invalid('Khoảng ngày phải đúng thứ tự và không quá 366 ngày (bao gồm ngày kết thúc).', 'end_date');
@@ -318,8 +341,8 @@
       if (!raw || !Number.isFinite(value) || value < 0 || value > 100) invalid('Giá trị phải nằm trong 0–100% hoặc để trống nếu không giới hạn mây.', id);
       return value;
     };
-    const cloud = sar() ? null : percentage('mfCloud', true);
-    const minCloud = sar() ? null : percentage('mfCloudMin', true);
+    const cloud = sar() || l1c() ? null : percentage('mfCloud', true);
+    const minCloud = sar() || l1c() ? null : percentage('mfCloudMin', true);
     if (cloud != null && minCloud != null && minCloud > cloud) invalid('Mây tối thiểu phải nhỏ hơn hoặc bằng mây tối đa.', 'mfCloudMin');
     const minCoverage = get('mfAllowPartial').checked ? 0 : percentage('mfMinCoverage');
     const pass = get('mfReferencePass').value || null;
@@ -329,7 +352,7 @@
     const gridMode = get('mfGridMode').value;
     if (!(reference.compatible_grid_modes || ['match_extent', 'match_grid']).includes(gridMode)) invalid('Lưới không tương thích CRS mẫu. Hãy chọn đồng lưới.', 'mfGridMode');
     return {reference_id:reference.reference_id, selection_context:get('selection_mode').value === 'rectangle' ? 'reference_roi' : 'reference', dataset, start_date:start, end_date:end,
-      grid_mode:gridMode, target_resolution_m:Number(get('mfResolution').value),
+      ...window.S2Layers?.levelRequest?.(), grid_mode:gridMode, target_resolution_m:Number(get('mfResolution').value),
       band_preset:get('mfBands').value, polarization:get('mfPolarization').value,
       sort:get('mfSort').value, reference_date:referenceDate,
       require_full_coverage:false, min_coverage_pct:minCoverage, merge_scenes:get('mfMergeScenes').checked,
@@ -341,7 +364,9 @@
   function processing(parameters) {
     if (parameters.dataset === 's1gee') return `SAR IW · ${text(parameters.polarization).toUpperCase()} · Float32 dB gốc, không log/clamp · nearest mặc định. Preview -25…0 dB, chỉ đổi hiển thị; không sửa TIFF.`;
     const bands = {full:'B1, B2, B3, B4, B5, B6, B7, B8, B8A, B9, B11, B12', rgb:'B4, B3, B2', rgbnir:'B2, B3, B4, B8'};
-    return `S2 SR · ${bands[parameters.band_preset] || bands.full} · Float32, DN × 0,0001, không clamp · bilinear mặc định. Band gốc 10 m: B2/B3/B4/B8; 20 m: B5/B6/B7/B8A/B11/B12; 60 m: B1/B9. Nội suy không tăng chi tiết. Preview RGB B4/B3/B2 stretch 0–0,3, chỉ đổi hiển thị; không sửa TIFF.`;
+    const toa = parameters.s2_level === 'l1c';
+    if (toa) bands.full = bands.full.replace('B9, ', 'B9, B10, ');
+    return `S2 ${toa ? 'L1C TOA' : 'L2A SR'} · ${bands[parameters.band_preset] || bands.full} · Float32, DN × 0,0001, không clamp · bilinear mặc định. Band gốc 10 m: B2/B3/B4/B8; 20 m: B5/B6/B7/B8A/B11/B12; 60 m: B1/B9${toa ? '/B10' : ''}. Nội suy không tăng chi tiết. Preview RGB B4/B3/B2 stretch 0–0,3, chỉ đổi hiển thị; không sửa TIFF.`;
   }
   function eligible(scene) {
     const parameters = snapshot.parameters;
@@ -398,7 +423,20 @@
       target.append(group);
     });
   }
-  function selectionChanged() {
+  function restoreSelectionControls() {
+    get('mfSearchResults').append(get('mfSelectionActions'));
+    get('matchedFrameResults').insertBefore(get('mfConfirmation'), get('mfJobPanel'));
+    inlineScene = null;
+  }
+  function placeSelectionControls(token) {
+    const active = selected.has(token) ? token : [...selected.keys()].reverse().find(key => sceneViews.has(key));
+    const view = sceneViews.get(active);
+    if (!view) { restoreSelectionControls(); return; }
+    inlineScene = active;
+    view.show();
+    view.preview.append(get('mfSelectionActions'), get('mfConfirmation'));
+  }
+  function selectionChanged(token = inlineScene) {
     invalidatePreflight();
     if (snapshot) snapshot.scenes.forEach((scene, index) => {
       const checkbox = get('mfSceneRows').children[index].querySelector('input');
@@ -407,8 +445,11 @@
     });
     renderSelected();
     controls();
+    placeSelectionControls(token);
   }
   function renderScenes() {
+    restoreSelectionControls();
+    sceneViews.clear();
     const target = get('mfSceneRows');
     target.replaceChildren();
     if (!snapshot) return;
@@ -416,7 +457,7 @@
     if (!snapshot.scenes.length) target.append(node('p', 'Không có cảnh phù hợp. Thu hẹp/đổi khoảng ngày hoặc kiểm tra bộ lọc.'));
     snapshot.scenes.forEach((scene, index) => {
       const card = node('article', null, 'mf-scene');
-      window.SceneThumbnails?.append(card, scene, scene.asset_id);
+      window.SceneThumbnails?.append(card, scene, scene.asset_id, 'scene-row-with-thumbnail', false);
       const label = node('label', null, 'mf-scene-choice');
       const checkbox = node('input');
       checkbox.type = best() ? 'radio' : 'checkbox';
@@ -433,26 +474,32 @@
           if (best()) selected.clear();
           selected.set(scene.scene_token, scene);
         } else selected.delete(scene.scene_token);
-        selectionChanged();
+        selectionChanged(scene.scene_token);
       });
       card.append(label, node('p', `ID: ${text(scene.asset_id)}`, 'hint'));
       card.append(node('p', `Tile: ${text(scene.tile)} · Hướng bay: ${text(scene.orbit_pass)} · Quỹ đạo: ${text(scene.relative_orbit)}`, 'hint'));
       card.append(node('p', `Coverage band (ước lượng): ${pct(scene.band_coverage_pct)} · ${eligibilityReason(scene)}`));
-      card.append(node('p', `ROI mây: ${pct(scene.roi_cloud_pct)} · bóng: ${pct(scene.roi_shadow_pct)} · mây + bóng: ${pct(scene.roi_cloud_shadow_pct)}`, 'hint'));
-      card.append(node('p', `Mây toàn tile: ${pct(scene.tile_cloud_pct)} · Tuyết ROI: ${pct(scene.roi_snow_pct)} · SCL hợp lệ/toàn ROI: ${pct(scene.scl_valid_pct)}`, 'hint'));
+      const tileCloud = `Mây toàn tile: ${pct(scene.tile_cloud_pct)}`;
+      if (snapshot.parameters.s2_level === 'l1c') {
+        card.append(node('p', tileCloud, 'hint'));
+      } else {
+        card.append(node('p', `ROI mây: ${pct(scene.roi_cloud_pct)} · bóng: ${pct(scene.roi_shadow_pct)} · mây + bóng: ${pct(scene.roi_cloud_shadow_pct)}`, 'hint'));
+        card.append(node('p', `${tileCloud} · Tuyết ROI: ${pct(scene.roi_snow_pct)} · SCL hợp lệ/toàn ROI: ${pct(scene.scl_valid_pct)}`, 'hint'));
+      }
       warnings(card, scene.warnings);
       const previewButton = node('button', 'Xem preview (không sửa TIFF)');
       previewButton.type = 'button';
       previewButton.setAttribute('aria-expanded', 'false');
       const preview = node('div');
+      preview.className = 'scene-inline-details';
       preview.id = `mfPreview${index}`;
       preview.hidden = true;
       previewButton.setAttribute('aria-controls', preview.id);
       let loaded = false;
-      previewButton.addEventListener('click', () => {
-        preview.hidden = !preview.hidden;
+      const expand = open => {
+        preview.hidden = !open;
         previewButton.setAttribute('aria-expanded', String(!preview.hidden));
-        if (!loaded) {
+        if (!preview.hidden && !loaded) {
           const image = node('img');
           image.alt = `Preview ${text(scene.platform)} ${text(scene.date)} · ${text(scene.asset_id)} · chỉ hiển thị`;
           image.width = 512; image.height = 512;
@@ -467,11 +514,15 @@
           image.src = url;
           loaded = true;
         }
-      });
+        if (inlineScene === scene.scene_token) preview.append(get('mfSelectionActions'), get('mfConfirmation'));
+      };
+      previewButton.addEventListener('click', () => expand(preview.hidden));
+      sceneViews.set(scene.scene_token, {preview, show:() => expand(true)});
       card.append(previewButton, preview);
       window.ResultFootprints?.add(card, scene.footprint);
       target.append(card);
     });
+    placeSelectionControls();
   }
   function renderSearch(data, parameters) {
     snapshot = {...data, parameters:{...parameters, ...data.parameters}, offset:data.offset || 0, limit:data.limit || 50, scenes:data.scenes || []};
@@ -480,8 +531,10 @@
       if (first) selected.set(first.scene_token, first);
     }
     get('mfSearchResults').hidden = false;
-    const ranking = snapshot.parameters.sort === 'nearest_date' ? 'gần ngày tham chiếu' : snapshot.parameters.dataset === 's1gee' ? 'ưu tiên ngày và quỹ đạo SAR' : 'ít mây + bóng ROI';
-    get('mfSearchMeta').textContent = `${snapshot.total} cảnh · ${snapshot.parameters.dataset === 's1gee' ? 'Sentinel-1 SAR GEE' : 'Sentinel-2 SR GEE'} · ${snapshot.parameters.start_date} → ${snapshot.parameters.end_date} (gồm ngày cuối) · ${snapshot.parameters.grid_mode} · ${ranking} · snapshot cố định`;
+    const toa = snapshot.parameters.s2_level === 'l1c';
+    const ranking = snapshot.parameters.sort === 'nearest_date' ? 'gần ngày tham chiếu' :
+      snapshot.parameters.dataset === 's1gee' ? 'ưu tiên ngày và quỹ đạo SAR' : toa ? 'ít mây toàn tile' : 'ít mây + bóng ROI';
+    get('mfSearchMeta').textContent = `${snapshot.total} cảnh · ${snapshot.parameters.dataset === 's1gee' ? 'Sentinel-1 SAR GEE' : (toa ? 'Sentinel-2 L1C GEE' : 'Sentinel-2 L2A GEE')} · ${snapshot.parameters.start_date} → ${snapshot.parameters.end_date} (gồm ngày cuối) · ${snapshot.parameters.grid_mode} · ${ranking} · snapshot cố định`;
     const threshold = minimumCoverage(snapshot.parameters);
     get('mfSearchMeta').append(node('p', `${best() ? 'Ảnh tốt nhất: tự chọn cảnh đủ điều kiện đầu bảng; có thể chọn lại.' : 'Danh sách: chọn 1–10 cảnh.'} Độ phủ tối thiểu ${threshold}% · ${snapshot.parameters.merge_scenes ? '1 ảnh ghép fill_missing; ngưỡng áp dụng trên ảnh cuối, cho phép nguồn thiếu vùng.' : 'Không ghép; ngưỡng áp dụng từng cảnh.'}`));
     get('mfProcessing').textContent = processing(snapshot.parameters);
@@ -722,14 +775,14 @@
   }
   get('mfFile').addEventListener('change', upload);
   get('mfFit').addEventListener('click', () => { if (footprint) { window.SatelliteWorkspace?.showView('explore'); map.fitBounds(footprint.getBounds(), {padding:[24,24]}); } });
-  const fields = ['dataset', 'start_date', 'end_date', 'mfGridMode', 'mfResolution', 'mfBands', 'mfPolarization', 'mfSort', 'mfReferenceDate', 'mfAllowPartial', 'mfCloud', 'mfCloudMin', 'mfMinCoverage', 'mfMergeScenes', 'mfResultMode', 'mfOrbitPass', 'mfRelativeOrbit', 'mfPlatform', 'mfPreferOrbit', 'mfReferencePass', 'mfReferenceOrbit'];
+  const fields = ['dataset', 's2ProcessingLevel', 'start_date', 'end_date', 'mfGridMode', 'mfResolution', 'mfBands', 'mfPolarization', 'mfSort', 'mfReferenceDate', 'mfAllowPartial', 'mfCloud', 'mfCloudMin', 'mfMinCoverage', 'mfMergeScenes', 'mfResultMode', 'mfOrbitPass', 'mfRelativeOrbit', 'mfPlatform', 'mfPreferOrbit', 'mfReferencePass', 'mfReferenceOrbit'];
   fields.forEach(id => {
     const changed = () => {
       if (id === 'mfPlatform') selection.setPlatform(get('dataset').value, get('mfPlatform').value || null);
       if (typeof invalidateSearchResults === 'function') invalidateSearchResults();
       saveDraft(); invalidateSearch(); syncForm();
     };
-    get(id).addEventListener('change', changed);
+    get(id)?.addEventListener('change', changed);
     if (['mfCloud', 'mfCloudMin', 'mfMinCoverage', 'mfRelativeOrbit', 'mfReferenceOrbit', 'start_date', 'end_date', 'mfReferenceDate'].includes(id)) get(id).addEventListener('input', changed);
   });
   get('time_series_enabled').addEventListener('change', syncForm);
@@ -803,7 +856,13 @@
     uploading = false; searching = false; checking = false;
   });
   window.addEventListener('pageshow', () => { stopped = false; controls(); pollJob(); });
-  window.MatchedFrame = Object.freeze({search, isActive:mode, platform:() => get('mfPlatform').value || null, needsRoi:() => selection.getSource() == null});
+  window.MatchedFrame = Object.freeze({
+    search,
+    isActive: mode,
+    platform: () => get('mfPlatform').value || null,
+    needsRoi: () => selection.getSource() == null,
+    activateManualRoi: () => changeSource(true),
+  });
   syncForm();
   try { jobId = localStorage.getItem(STORAGE); } catch (_) { storageWarning = 'Trình duyệt chặn lưu trữ; job không tự khôi phục sau reload.'; }
   if (jobId) {

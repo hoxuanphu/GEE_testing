@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Tìm ảnh vệ tinh quang học và radar theo khu vực, hoặc xem lượt bay dự kiến trên Satellite Workspace.">
+  <title>Satellite Workspace · Khám phá ảnh vệ tinh</title>
+  <script src="/theme.js?v=1"></script>
+  <link rel="stylesheet" href="/marketplace/marketplace.css">
+  <script src="/marketplace/marketplace.js?v=data-1" defer></script>
+</head>
+<body>
+  <a class="skip" href="#noi-dung">Đến nội dung chính</a>
+  <header class="header">
+    <div class="container header-inner">
+      <a class="brand" href="/home"><span class="brand-mark" aria-hidden="true"></span>Satellite Workspace</a>
+      <nav class="nav" aria-label="Điều hướng chính">
+        <a href="#bo-suu-tap">Bộ sưu tập</a>
+        <a href="#cach-tim-anh">Cách tìm ảnh</a>
+        <a href="/data#tasking">Tasking</a>
+        <a href="/data#analytics">Phân tích</a>
+      </nav>
+      <a class="button button-outline" href="/data">Mở bản đồ <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main id="noi-dung" class="container" tabindex="-1">
+    <section class="hero" aria-labelledby="hero-title">
+      <img class="hero-image" src="/marketplace/images/bahamas.webp" alt="" width="750" height="518" fetchpriority="high">
+      <div class="hero-content">
+        <h1 id="hero-title">Ảnh vệ tinh cho<br class="hero-break"> vùng bạn chọn</h1>
+        <p>Tìm ảnh quang học và radar theo địa điểm, hoặc xem lượt bay dự kiến để lên kế hoạch chụp.</p>
+        <form class="hero-search" action="/data" method="get" role="search" aria-label="Tìm khu vực trên bản đồ">
+          <label for="place">Địa danh tại Việt Nam hoặc tọa độ</label>
+          <div class="search-control">
+            <input id="place" name="place" type="search" placeholder="Hà Nội hoặc 21.0285, 105.8542" maxlength="120" required>
+            <button class="button button-primary" type="submit">Tìm trên bản đồ <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+      </div>
+      <a class="hero-credit" href="https://images.nasa.gov/details/GSFC_20171208_Archive_e001879">Bahamas · Landsat 7 · NASA/GSFC</a>
+    </section>
+
+    <section id="bo-suu-tap" class="collection" aria-labelledby="collection-title">
+      <div class="section-heading">
+        <div>
+          <h2 id="collection-title">Bộ sưu tập ảnh mẫu</h2>
+          <p>Xem ảnh từ NASA và mở bản đồ tại khu vực tương ứng.</p>
+        </div>
+        <div id="filters" class="filters" role="group" aria-label="Lọc theo loại ảnh" hidden>
+          <button type="button" data-filter="all" aria-pressed="true">Tất cả</button>
+          <button type="button" data-filter="optical" aria-pressed="false">Quang học</button>
+          <button type="button" data-filter="sar" aria-pressed="false">Radar (SAR)</button>
+        </div>
+      </div>
+      <p id="filter-status" class="sr-only" role="status"></p>
+
+      <div id="sample-grid" class="sample-grid">
+        <article class="sample" data-kind="optical">
+          <a class="sample-image" href="/marketplace/images/cu-lao-dung.webp" aria-label="Phóng to ảnh Cù Lao Dung">
+            <img src="/marketplace/images/cu-lao-dung.webp" alt="Sông Hậu bao quanh Cù Lao Dung, với các dải mây trên vùng đồng bằng" width="1280" height="719" loading="lazy" decoding="async">
+            <span class="sample-type">Quang học</span>
+          </a>
+          <div class="sample-body">
+            <h3>Cù Lao Dung</h3>
+            <p>Việt Nam · Ảnh từ ISS</p>
+            <div class="sample-links">
+              <a class="sample-map" href="/data?place=9.59%2C106.21">Tìm ảnh khu vực <span aria-hidden="true">→</span></a>
+              <a class="sample-source" href="https://images.nasa.gov/details/iss073e0818427">Nguồn NASA</a>
+            </div>
+          </div>
+        </article>
+        <article class="sample" data-kind="optical">
+          <a class="sample-image" href="/marketplace/images/new-orleans.webp" aria-label="Phóng to ảnh New Orleans">
+            <img src="/marketplace/images/new-orleans.webp" alt="New Orleans bên khúc uốn sông Mississippi và hồ Pontchartrain" width="1280" height="960" loading="lazy" decoding="async">
+            <span class="sample-type">Quang học</span>
+          </a>
+          <div class="sample-body">
+            <h3>New Orleans</h3>
+            <p>Hoa Kỳ · Landsat 7</p>
+            <div class="sample-links">
+              <a class="sample-map" href="/data?place=29.9511%2C-90.0715">Tìm ảnh khu vực <span aria-hidden="true">→</span></a>
+              <a class="sample-source" href="https://images.nasa.gov/details/GSFC_20171208_Archive_e001878">Nguồn NASA</a>
+            </div>
+          </div>
+        </article>
+        <article class="sample" data-kind="sar">
+          <a class="sample-image" href="/marketplace/images/phnom-penh.webp" aria-label="Phóng to ảnh Phnom Penh">
+            <img src="/marketplace/images/phnom-penh.webp" alt="Ảnh radar phối màu của Phnom Penh tại nơi giao nhau của sông Mekong và sông Bassac" width="940" height="888" loading="lazy" decoding="async">
+            <span class="sample-type">Radar (SAR)</span>
+          </a>
+          <div class="sample-body">
+            <h3>Phnom Penh</h3>
+            <p>Campuchia · Radar phối màu</p>
+            <div class="sample-links">
+              <a class="sample-map" href="/data?place=11.5564%2C104.9282">Tìm ảnh khu vực <span aria-hidden="true">→</span></a>
+              <a class="sample-source" href="https://images.nasa.gov/details/PIA01847">Nguồn NASA/JPL</a>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="cach-tim-anh" class="paths" aria-labelledby="paths-title">
+      <h2 id="paths-title">Chọn cách tìm ảnh</h2>
+      <div class="path-grid">
+        <article class="path">
+          <h3>Tìm ảnh có sẵn</h3>
+          <p>Chọn vùng và khoảng thời gian trên bản đồ để tìm và xem trước các cảnh đã thu nhận.</p>
+          <a class="button button-outline" href="/data">Khám phá ảnh <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="path path-tasking">
+          <h3>Lên kế hoạch chụp</h3>
+          <p>Chọn vệ tinh, xem đường bay dự kiến qua khu vực và lưu kế hoạch mô phỏng.</p>
+          <a class="button button-primary" href="/data#tasking">Mở Tasking <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="path path-analytics">
+          <h3>Phân tích vệ tinh AI</h3>
+          <p>Mô phỏng danh mục dịch vụ phân tích đối tượng, biến động, ngập lụt, NDVI và gói xử lý đi kèm theo ROI.</p>
+          <a class="button button-outline" href="/data#analytics">Mở Phân tích <span aria-hidden="true">→</span></a>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <a class="brand" href="/home"><span class="brand-mark" aria-hidden="true"></span>Satellite Workspace</a>
+      <a href="/data">Không gian làm việc <span aria-hidden="true">↗</span></a>
+    </div>
+  </footer>
+
+  <dialog id="image-preview" aria-labelledby="preview-title">
+    <div class="preview-heading">
+      <h2 id="preview-title"></h2>
+      <form method="dialog"><button class="button button-outline" autofocus>Đóng</button></form>
+    </div>
+    <img id="preview-image" alt="">
+    <div class="preview-links">
+      <a id="preview-map" class="button button-primary">Tìm ảnh khu vực <span aria-hidden="true">→</span></a>
+      <a id="preview-source" class="button button-outline"></a>
+    </div>
+  </dialog>
+</body>
+</html>

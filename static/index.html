@@ -65,7 +65,9 @@
   .rectangle-handle.move { cursor:move; }
   .rectangle-handle.rotate { border-radius:50%; background:#38bdf8; cursor:grab; }
 </style>
-<link rel="stylesheet" href="/workspace.css?v=workspace-layout-2" />
+<link rel="stylesheet" href="/workspace.css?v=source-buttons-5" />
+<link rel="stylesheet" href="/tasking.css?v=skyfi-look-1" />
+<link rel="stylesheet" href="/analytics.css?v=skyfi-analytics-5" />
 <style>
   #matchedFrameResults input[type=radio] { width:20px; height:20px; min-height:0; flex:0 0 20px; accent-color:var(--accent); padding:0; }
   #mfSelectedSources ol { padding-left:24px; }
@@ -76,13 +78,18 @@
 <body>
 <header class="workspace-header">
   <div class="workspace-brand">
-    <span class="workspace-mark" aria-hidden="true"></span>
-    <h1>Satellite Workspace</h1>
+    <h1><a href="/home"><span class="workspace-mark" aria-hidden="true"></span>Satellite Workspace</a></h1>
   </div>
   <nav class="workspace-nav" aria-label="Không gian làm việc">
-    <button type="button" data-workspace-view="explore" aria-controls="sidebar" aria-pressed="true">Khám phá</button>
-    <button type="button" data-workspace-view="results" aria-controls="workspaceResults" aria-pressed="false">Kết quả</button>
-    <button type="button" data-workspace-view="jobs" aria-controls="workspaceJobs" aria-pressed="false">Tiến trình tải</button>
+    <div class="workspace-modes" role="group" aria-label="Chế độ tìm dữ liệu">
+      <button type="button" data-workspace-view="explore" aria-controls="sidebar" aria-pressed="true">Tìm ảnh</button>
+      <button type="button" data-workspace-view="tasking" aria-controls="workspaceTasking" aria-pressed="false">Tasking</button>
+      <button type="button" data-workspace-view="analytics" aria-controls="workspaceAnalytics" aria-pressed="false">Phân tích</button>
+    </div>
+    <div class="workspace-activity" role="group" aria-label="Kết quả và lượt tải">
+      <button type="button" data-workspace-view="results" aria-controls="workspaceResults" aria-pressed="false">Kết quả</button>
+      <button type="button" data-workspace-view="jobs" aria-controls="workspaceJobs" aria-pressed="false">Tiến trình tải</button>
+    </div>
   </nav>
   <div class="workspace-utilities">
     <label class="workspace-theme" for="workspaceTheme">
@@ -93,7 +100,7 @@
         <option value="dark">Tối</option>
       </select>
     </label>
-    <a id="providerSettingsLink" href="/provider-settings.html" hidden>Cấu hình nguồn</a>
+    <a id="providerSettingsLink" href="/provider-settings.html" title="Cấu hình nguồn dữ liệu" hidden>Nguồn</a>
   </div>
   <div id="providerWarning" class="provider-warning" role="status" hidden>
     <a href="/provider-settings.html"><span></span></a>
@@ -125,33 +132,33 @@
     <h3 id="mfReferenceTitle">Đồng khung từ GeoTIFF mẫu</h3>
     <label for="mfFile">Một GeoTIFF mẫu (.tif / .tiff, tối đa 512 MiB)</label>
     <input id="mfFile" type="file" accept=".tif,.tiff,image/tiff" aria-describedby="mfUploadHelp mfFieldError" />
-    <p id="mfUploadHelp" class="hint">Chỉ đọc metadata trên máy chủ cục bộ rồi xóa tệp upload. Pixel mẫu không gửi sang GEE, không dùng làm dữ liệu xuất. Footprint là toàn khung, không phải alpha/NoData.</p>
+    <p id="mfUploadHelp" data-workspace-help="GeoTIFF mẫu" data-help-anchor="mfFile" class="hint">Chỉ đọc metadata trên máy chủ cục bộ rồi xóa tệp upload. Pixel mẫu không gửi sang GEE, không dùng làm dữ liệu xuất. Footprint là toàn khung, không phải alpha/NoData.</p>
     <div id="mfUploadStatus" role="status" aria-live="polite"></div>
     <div id="mfReferenceMeta"></div>
     <button id="mfFit" type="button" disabled>Xem footprint mẫu trên bản đồ</button>
     <button id="mfCopyRoi" type="button" disabled aria-describedby="mfCopyRoiHelp">Copy khung sang ROI chữ nhật</button>
-    <p id="mfCopyRoiHelp" class="hint">Tạo ROI độc lập để xoay, đổi kích thước, di chuyển và xóa như khung vẽ tay. Xóa mẫu GeoTIFF vẫn giữ ROI đã copy. Khung méo do phép chiếu hoặc affine sẽ được bao bằng hình chữ nhật xoay.</p>
+    <p id="mfCopyRoiHelp" data-workspace-help="Cách sao chép khung mẫu" data-help-anchor="mfCopyRoi" class="hint">Tạo ROI độc lập để xoay, đổi kích thước, di chuyển và xóa như khung vẽ tay. Xóa mẫu GeoTIFF vẫn giữ ROI đã copy. Khung méo do phép chiếu hoặc affine sẽ được bao bằng hình chữ nhật xoay.</p>
     <button id="mfClearReference" type="button">Xóa mẫu đã lưu</button>
     <h4>1. Khoảng ngày</h4>
     <div id="mfDateSlot"></div>
     <h4>2. Chất lượng và cách chọn ảnh</h4>
     <label for="mfResultMode">Kết quả tìm kiếm</label>
     <select id="mfResultMode" aria-describedby="mfResultModeHelp"><option value="list">Danh sách · tự chọn cảnh</option><option value="best">Ảnh tốt nhất · tự chọn cảnh đủ điều kiện đầu bảng</option></select>
-    <p id="mfResultModeHelp" class="hint">Ảnh tốt nhất theo thứ tự xếp hạng bên dưới, không phải đánh giá chất lượng thị giác. Có thể chọn lại một cảnh khác trong kết quả.</p>
+    <p id="mfResultModeHelp" data-workspace-help="Cách chọn cảnh đồng khung" data-help-anchor="mfResultMode" class="hint">Ảnh tốt nhất theo thứ tự xếp hạng bên dưới, không phải đánh giá chất lượng thị giác. Có thể chọn lại một cảnh khác trong kết quả.</p>
     <div id="mfS2Options">
       <label for="mfCloudMin">Mây + bóng trong ROI tối thiểu (%)</label>
       <input id="mfCloudMin" type="number" min="0" max="100" step="any" aria-describedby="mfCloudHelp mfFieldError" />
       <label for="mfCloud">Mây + bóng trong ROI tối đa (%)</label>
       <input id="mfCloud" type="number" min="0" max="100" step="any" aria-describedby="mfCloudHelp mfFieldError" />
-      <p id="mfCloudHelp" class="hint">Để trống = không giới hạn phía đó. Lọc trên ROI, không phải mây toàn tile; không xóa pixel mây.</p>
+      <p id="mfCloudHelp" data-workspace-help="Cách lọc mây trong ROI" data-help-anchor="mfCloud" class="hint">Để trống = không giới hạn phía đó. Lọc trên ROI, không phải mây toàn tile; không xóa pixel mây.</p>
     </div>
     <label for="mfSort">Xếp hạng cảnh</label><select id="mfSort"><option value="least_cloud">Ít mây + bóng trong ROI nhất</option><option value="nearest_date">Gần ngày tham chiếu nhất</option></select>
     <label for="mfReferenceDate">Ngày tham chiếu (bắt buộc khi xếp gần ngày)</label><input id="mfReferenceDate" type="date" aria-describedby="mfFieldError" />
     <label for="mfMinCoverage">Độ phủ dữ liệu tối thiểu trên footprint (%)</label>
     <input id="mfMinCoverage" type="number" value="99.9" min="0" max="100" step="any" required aria-describedby="mfCoverageHelp mfFieldError" />
-    <p id="mfCoverageHelp" class="hint">Mặc định 99,9%. Không ghép: mỗi cảnh phải đạt ngưỡng. Có ghép: cho phép từng nguồn thiếu vùng, kiểm tra ngưỡng trên ảnh ghép cuối cùng. Mây vẫn là dữ liệu, không phải NoData.</p>
+    <p id="mfCoverageHelp" data-workspace-help="Ngưỡng phủ dữ liệu" data-help-anchor="mfMinCoverage" class="hint">Mặc định 99,9%. Không ghép: mỗi cảnh phải đạt ngưỡng. Có ghép: cho phép từng nguồn thiếu vùng, kiểm tra ngưỡng trên ảnh ghép cuối cùng. Mây vẫn là dữ liệu, không phải NoData.</p>
     <label for="mfMergeScenes"><input id="mfMergeScenes" type="checkbox" aria-describedby="mfMergeHelp" /> Ghép bù vùng thiếu thành một ảnh (fill_missing)</label>
-    <p id="mfMergeHelp" class="hint">Chọn 1–10 nguồn theo thứ tự: nguồn 1 là ảnh chính; các nguồn sau chỉ lấp NoData. Giữ nguyên pixel hợp lệ của ảnh chính, kể cả mây; không trộn trung bình, không mask mây. Chọn “Danh sách” để thêm nhiều nguồn.</p>
+    <p id="mfMergeHelp" data-workspace-help="Quy tắc ghép các cảnh đồng khung" class="hint">Chọn 1–10 nguồn theo thứ tự: nguồn 1 là ảnh chính; các nguồn sau chỉ lấp NoData. Giữ nguyên pixel hợp lệ của ảnh chính, kể cả mây; không trộn trung bình, không mask mây. Chọn “Danh sách” để thêm nhiều nguồn.</p>
     <details><summary>Tùy chọn xuất và bộ lọc nâng cao</summary>
     <label for="mfGridMode">Lưới đầu ra</label>
     <select id="mfGridMode" aria-describedby="mfGridHelp mfFieldError">
@@ -160,10 +167,10 @@
     </select>
     <label for="mfResolution">Kích thước pixel mục tiêu (chỉ đồng biên)</label>
     <select id="mfResolution"><option value="10">10 m</option><option value="20">20 m</option><option value="30">30 m</option><option value="60">60 m</option></select>
-    <p id="mfGridHelp" class="hint">Đồng biên giữ footprint, CRS và hướng affine, chỉ dành cho CRS có đơn vị mét; hai vector pixel thực có thể khác mục tiêu. Đồng lưới chấp nhận CRS địa lý, đơn vị pixel theo CRS. Không tăng chi tiết hay bảo đảm đồng đăng ký đối tượng.</p>
+    <p id="mfGridHelp" data-workspace-help="Cách chọn lưới đầu ra" data-help-anchor="mfGridMode" class="hint">Đồng biên giữ footprint, CRS và hướng affine, chỉ dành cho CRS có đơn vị mét; hai vector pixel thực có thể khác mục tiêu. Đồng lưới chấp nhận CRS địa lý, đơn vị pixel theo CRS. Không tăng chi tiết hay bảo đảm đồng đăng ký đối tượng.</p>
     <div id="mfS2ExportOptions">
-      <label for="mfBands">Band Sentinel-2 SR</label>
-      <select id="mfBands"><option value="full">Đủ 12 band (mặc định)</option><option value="rgb">RGB · B4, B3, B2</option><option value="rgbnir">RGB + NIR · B2, B3, B4, B8</option></select>
+      <label for="mfBands">Band Sentinel-2</label>
+      <select id="mfBands"><option value="full">Tất cả band phổ (mặc định)</option><option value="rgb">RGB · B4, B3, B2</option><option value="rgbnir">RGB + NIR · B2, B3, B4, B8</option></select>
     </div>
     <div id="mfS1Options" hidden>
       <label for="mfPolarization">Phân cực SAR (IW)</label>
@@ -174,18 +181,18 @@
         <label for="mfPreferOrbit"><input id="mfPreferOrbit" type="checkbox" /> Tôi xác nhận thông tin quỹ đạo mẫu bên dưới và ưu tiên cảnh khớp</label>
         <label for="mfReferencePass">Hướng bay mẫu đã xác nhận</label><select id="mfReferencePass" aria-describedby="mfFieldError"><option value="">Chưa biết</option><option value="ASCENDING">Lên (ascending)</option><option value="DESCENDING">Xuống (descending)</option></select>
         <label for="mfReferenceOrbit">Quỹ đạo mẫu đã xác nhận (1–175)</label><input id="mfReferenceOrbit" type="number" min="1" max="175" step="1" aria-describedby="mfFieldError" />
-        <p class="hint">Không suy đoán từ tên tệp. Ưu tiên quỹ đạo không âm thầm loại cảnh khác track. Khi ghép SAR, tất cả nguồn phải có cùng hướng bay và quỹ đạo tương đối; kiểm tra trước tải sẽ từ chối nguồn khác hoặc thiếu quỹ đạo.</p>
+        <p class="hint" data-workspace-help="Cách ưu tiên quỹ đạo SAR">Không suy đoán từ tên tệp. Ưu tiên quỹ đạo không âm thầm loại cảnh khác track. Khi ghép SAR, tất cả nguồn phải có cùng hướng bay và quỹ đạo tương đối; kiểm tra trước tải sẽ từ chối nguồn khác hoặc thiếu quỹ đạo.</p>
       </details>
     </div>
     <label for="mfAllowPartial"><input id="mfAllowPartial" type="checkbox" /> Không yêu cầu độ phủ tối thiểu (đặt ngưỡng hiệu lực 0%)</label>
     </details>
-    <p class="hint">Tối đa 10 nguồn/job, khoảng tìm ≤366 ngày, bao gồm ngày kết thúc. Chỉ Sentinel-2 SR GEE và Sentinel-1 SAR GEE. Coverage tìm kiếm là ước lượng; coverage thực kiểm tra sau tải.</p>
+    <p class="hint" data-workspace-help="Giới hạn tìm ảnh đồng khung">Tối đa 10 nguồn/job, khoảng tìm ≤366 ngày, bao gồm ngày kết thúc. Hỗ trợ Sentinel-2 GEE và Sentinel-1 SAR GEE. Coverage tìm kiếm là ước lượng; coverage thực kiểm tra sau tải.</p>
     <div id="mfFieldError" role="alert"></div>
   </section>
 
   <section id="rectangleSelection" hidden aria-label="Chỉnh hình chữ nhật ROI">
     <button id="rectangleDraw" type="button">Vẽ / vẽ lại hình chữ nhật</button>
-    <div class="hint">Kéo trên bản đồ để vẽ. Kéo tâm/thân để di chuyển, góc/cạnh để đổi kích thước đối xứng quanh tâm, nút xanh để xoay. Esc hủy thao tác.</div>
+    <div class="hint" data-workspace-help="Cách vẽ và chỉnh ROI" data-help-anchor="rectangleDraw">Kéo trên bản đồ để vẽ. Kéo tâm/thân để di chuyển, góc/cạnh để đổi kích thước đối xứng quanh tâm, nút xanh để xoay. Esc hủy thao tác.</div>
     <div class="row">
       <div><label for="rect_center_lon">Tâm: kinh độ</label><input id="rect_center_lon" type="number" step="any" min="-180" max="180" /></div>
       <div><label for="rect_center_lat">Tâm: vĩ độ</label><input id="rect_center_lat" type="number" step="any" min="-85.05112878" max="85.05112878" /></div>
@@ -198,33 +205,33 @@
     <div id="rectangleStats" role="status" aria-live="polite"></div>
     <div id="rectangleError" role="alert"></div>
     <div class="row"><button id="rectangleClear" type="button">Xóa ROI</button><button id="rectangleFit" type="button">Xem toàn ROI</button></div>
-    <div class="hint">Kích thước/diện tích theo mét cục bộ, không phải hình chữ nhật trắc địa. Tìm bên ngoài GEE dùng bao ngoài; tải crop giữ đúng khung xoay. ZIP nguyên sản phẩm không cắt ROI.</div>
+    <div class="hint" data-workspace-help="Cách tính diện tích và phạm vi tải">Kích thước/diện tích theo mét cục bộ, không phải hình chữ nhật trắc địa. Tìm bên ngoài GEE dùng bao ngoài; tải crop giữ đúng khung xoay. ZIP nguyên sản phẩm không cắt ROI.</div>
     <div id="rectangleGrd" hidden>
       <label for="rectangleGrdIds">S1 GRD: ID sản phẩm đã biết (1–6 UUID, ngăn bằng dấu phẩy)</label>
       <input id="rectangleGrdIds" type="text" placeholder="UUID cảnh GRD" />
       <button id="rectangleGrdCrop" type="button">Cắt / ghép GRD theo ROI</button>
       <a id="rectangleGrdDownload" hidden>Tải GeoTIFF GRD (snapshot ROI)</a>
-      <div class="hint">Tìm GRD theo khung chưa được API hỗ trợ. Crop cần ID đã biết; giá trị measurement thô, chưa hiệu chuẩn σ0. Không dùng ID SLC.</div>
+      <div class="hint" data-workspace-help="Giới hạn cắt ảnh GRD">Tìm GRD theo khung chưa được API hỗ trợ. Crop cần ID đã biết; giá trị measurement thô, chưa hiệu chuẩn σ0. Không dùng ID SLC.</div>
     </div>
   </section>
 
   <div id="provinceSelection" style="display:none">
-    <label>Tinh/thanh pho</label>
-    <select id="province_id">
-      <option value="">Dang tai danh sach tinh/thanh...</option>
+    <label for="province_id">Tỉnh/thành phố</label>
+    <select id="province_id" title="Chọn tỉnh, thành phố hoặc bấm trực tiếp trên bản đồ">
+      <option value="">Đang tải danh sách tỉnh/thành…</option>
     </select>
     <button id="clearProvinceSelection" type="button" disabled>Xóa chọn tỉnh</button>
-    <div id="provinceInfo" class="hint" style="margin-top:6px">Hoac bam truc tiep vao tinh tren ban do.</div>
+    <div id="provinceInfo" class="hint" role="status"></div>
   </div>
 
   <div id="communeSelection" style="display:none">
     <label for="commune_search">Tìm xã/phường hoặc tỉnh/thành</label>
     <input id="commune_search" type="search" placeholder="Nhập tên, có thể không dấu" />
     <label for="commune_id">Xã/phường</label>
-    <select id="commune_id">
-      <option value="">Dang tai danh sach xa/phuong...</option>
+    <select id="commune_id" title="Chọn xã, phường để xem địa giới và dùng làm vùng tải">
+      <option value="">Đang tải danh sách xã/phường…</option>
     </select>
-    <div id="communeInfo" class="hint" style="margin-top:6px">Chon don vi cap xa de tai vung nho hon.</div>
+    <div id="communeInfo" class="hint" role="status"></div>
   </div>
 
   <div>
@@ -238,25 +245,51 @@
   <div>
     <label>Bộ dữ liệu</label>
     <select id="dataset">
-      <option value="sentinel2">Sentinel-2 SR (10 m)</option>
-      <option value="landsat">Landsat 8/9 SR (30 m)</option>
-      <option value="nicfi">Planet NICFI (4.77 m, composite tháng)</option>
-      <option value="dynamic_world">Dynamic World land cover (10 m)</option>
-      <option value="s5p">Sentinel-5P OFFL (từng ảnh, lưới ~1.1 km)</option>
-      <option value="umbra">Umbra Open Data (SAR)</option>
-      <option value="dem_alos">DEM — ALOS AW3D30 (DSM, ~30 m)</option>
-      <option value="dem_srtm">DEM — SRTM (30 m)</option>
-      <option value="dem_copernicus">DEM — Copernicus GLO-30 (DSM, ~30 m)</option>
-      <option value="s1gee">Sentinel-1 SAR GEE (10 m, VV/VH)</option>
-      <option value="s1">Sentinel-1 GRD CDSE (ZIP cảnh đầy đủ)</option>
-      <option value="s1slc">Sentinel-1 SLC CDSE (InSAR)</option>
-      <option value="s2">Sentinel-2 L2A CDSE (SR, ZIP cảnh đầy đủ)</option>
-      <option value="s2aws">Sentinel-2 L2A AWS (SR, COG per-band, miễn phí)</option>
-      <option value="s3">Sentinel-3 CDSE (300 m, nhiều sản phẩm)</option>
+      <optgroup label="Ảnh quang học" data-kind="optical" data-title="Quang học">
+        <option value="sentinel2">Sentinel-2 GEE (10 m)</option>
+        <option value="landsat">Landsat 8/9 SR (30 m)</option>
+        <option value="nicfi">Planet NICFI (4.77 m, composite tháng)</option>
+        <option value="s2">Sentinel-2 CDSE (L2A / L1C, ZIP cảnh đầy đủ)</option>
+        <option value="s2aws">Sentinel-2 AWS (L2A / L1C, từng band, miễn phí)</option>
+        <option value="s3">Sentinel-3 CDSE (300 m, nhiều sản phẩm)</option>
+      </optgroup>
+      <optgroup label="Ảnh radar (SAR)" data-kind="sar" data-title="Radar (SAR)">
+        <option value="s1gee">Sentinel-1 SAR GEE (10 m, VV/VH)</option>
+        <option value="s1">Sentinel-1 GRD CDSE (ZIP cảnh đầy đủ)</option>
+        <option value="s1slc">Sentinel-1 SLC CDSE (InSAR)</option>
+        <option value="s1ocn">Sentinel-1 OCN CDSE (Level-2 Ocean)</option>
+        <option value="s1raw">Sentinel-1 IW RAW Level-0 CDSE (ZIP qua S3)</option>
+        <option value="iceye">ICEYE Open Data (SAR)</option>
+        <option value="umbra">Umbra Open Data (SAR)</option>
+      </optgroup>
+      <optgroup label="Lớp phủ và khí quyển" data-kind="environment" data-title="Lớp phủ và khí quyển">
+        <option value="dynamic_world">Dynamic World land cover (10 m)</option>
+        <option value="s5p">Sentinel-5P OFFL (từng ảnh, lưới ~1.1 km)</option>
+      </optgroup>
+      <optgroup label="Độ cao (DEM)" data-kind="elevation" data-title="Độ cao (DEM)">
+        <option value="dem_alos">DEM — ALOS AW3D30 (DSM, ~30 m)</option>
+        <option value="dem_srtm">DEM — SRTM (30 m)</option>
+        <option value="dem_copernicus">DEM — Copernicus GLO-30 (DSM, ~30 m)</option>
+      </optgroup>
     </select>
   </div>
 
   <div id="umbraSelection" hidden>
+    <div id="umbraFormats">
+      <label for="umbraProduct">Định dạng Umbra</label>
+      <select id="umbraProduct">
+        <option value="GEC">GEC (ảnh định vị địa lý, GeoTIFF)</option>
+        <option value="SICD">SICD (ảnh phức có pha, NITF)</option>
+      </select>
+    </div>
+    <div id="iceyeFormats" hidden>
+      <label for="iceyeProduct">Định dạng ICEYE</label>
+      <select id="iceyeProduct">
+        <option value="GRD">GRD (ảnh cường độ)</option>
+        <option value="SLC">SLC (ảnh phức có pha)</option>
+        <option value="CSI">CSI (ảnh màu)</option>
+      </select>
+    </div>
     <button id="umbraRefresh" type="button">Tạo danh mục Umbra</button>
     <p id="umbraCatalogStatus" role="status"></p>
   </div>
@@ -266,7 +299,7 @@
       <option>NO2</option><option>SO2</option><option>CO</option><option>CH4</option>
       <option>O3</option><option>HCHO</option><option value="AAI">Absorbing aerosol index</option>
     </select>
-    <p class="hint">Tải từng ảnh GeoTIFF, không lấy trung bình thời gian. Lưới L3 ~1.1 km không phải độ phân giải gốc. NO2/SO2/CO/O3/HCHO: mol/m²; CH4: ppb (khí khô); AAI: không đơn vị. Không phải nồng độ bề mặt hoặc PM2.5. Pixel thiếu/QA vẫn được giữ mask.</p>
+    <p class="hint" data-workspace-help="Đặc tính ảnh Sentinel-5P">Tải từng ảnh GeoTIFF, không lấy trung bình thời gian. Lưới L3 ~1.1 km không phải độ phân giải gốc. NO2/SO2/CO/O3/HCHO: mol/m²; CH4: ppb (khí khô); AAI: không đơn vị. Không phải nồng độ bề mặt hoặc PM2.5. Pixel thiếu/QA vẫn được giữ mask.</p>
   </div>
 
   <div id="slcSelection" style="display:none">
@@ -285,10 +318,19 @@
         <input id="max_days" type="number" value="48" min="1" max="365" />
       </div>
     </div>
-    <div class="hint" style="margin-top:6px">
+    <div class="hint" style="margin-top:6px" data-workspace-help="Cách chọn cảnh SLC">
       SLC chứa pha radar — dữ liệu gốc cho InSAR. Cặp ảnh cần cùng track và
       cùng hướng bay; app chỉ tìm và gợi ý cặp, chưa tạo interferogram.
     </div>
+  </div>
+
+  <div id="s2ProcessingSelection" hidden>
+    <label for="s2ProcessingLevel">Mức xử lý Sentinel-2</label>
+    <select id="s2ProcessingLevel" aria-describedby="s2LevelHint">
+      <option value="l2a" selected>L2A · Phản xạ bề mặt (SR)</option>
+      <option value="l1c">L1C · Phản xạ đỉnh khí quyển (TOA)</option>
+    </select>
+    <p id="s2LevelHint" data-workspace-help="Lưu ý khi dùng L1C" data-help-anchor="s2ProcessingLevel" class="hint" hidden>L1C là phản xạ đỉnh khí quyển (TOA, có băng B10, không có lớp SCL). GEE ghép lọc mây dùng QA60 ở nơi có dữ liệu.</p>
   </div>
 
   <div id="s2SourceSelection" style="display:none">
@@ -318,10 +360,10 @@
       <option value="raw" selected>RAW — giữ mây, bù vùng thiếu từ ngày khác</option>
       <option value="base-score">Base-score — cảnh nền tốt, cảnh khác chỉ lấp mây</option>
     </select>
-    <div class="hint" id="compositeHint">Medoid giữ màu của cảnh gốc gần trung vị; app ưu tiên các cảnh ít sương/khói để tránh ảnh xám, phai. Base-score đặt cảnh trong nhất làm nền cho mỗi tile, các cảnh dự phòng chỉ lấp pixel bị mask mây. Mosaic ổn định chọn một cảnh trong cho mỗi tile; có thể chọn mask hoặc giữ mây bên dưới. RAW giữ nguyên mây và pixel của cảnh ưu tiên; các ngày khác chỉ bù vùng thiếu dữ liệu gốc, kể cả cùng tile.</div>
+    <div class="hint" id="compositeHint" data-workspace-help="Các cách ghép nhiều cảnh" data-help-anchor="composite_method">Medoid giữ màu của cảnh gốc gần trung vị; app ưu tiên các cảnh ít sương/khói để tránh ảnh xám, phai. Base-score đặt cảnh trong nhất làm nền cho mỗi tile, các cảnh dự phòng chỉ lấp pixel bị mask mây. Mosaic ổn định chọn một cảnh trong cho mỗi tile; có thể chọn mask hoặc giữ mây bên dưới. RAW giữ nguyên mây và pixel của cảnh ưu tiên; các ngày khác chỉ bù vùng thiếu dữ liệu gốc, kể cả cùng tile.</div>
   </div>
 
-  <div id="demHint" class="hint" hidden>Độ cao theo mét, GeoTIFF Float32, NoData -9999. WGS 84 / UTM theo tâm vùng (UPS ở cực), EPSG chuẩn, lưới Bắc–Nam 30 m; ROI xoay được cắt bằng mask. ALOS và Copernicus là DSM (gồm cây/công trình), không phải DTM đất trống. Không lọc ngày/mây. SRTM phủ khoảng 56°S–60°N. Vùng lớn có thể cần chờ tải/ghép tile.</div>
+  <div id="demHint" data-workspace-help="Thông số dữ liệu độ cao" data-help-anchor="dataset" class="hint" hidden>Độ cao theo mét, GeoTIFF Float32, NoData -9999. WGS 84 / UTM theo tâm vùng (UPS ở cực), EPSG chuẩn, lưới Bắc–Nam 30 m; ROI xoay được cắt bằng mask. ALOS và Copernicus là DSM (gồm cây/công trình), không phải DTM đất trống. Không lọc ngày/mây. SRTM phủ khoảng 56°S–60°N. Vùng lớn có thể cần chờ tải/ghép tile.</div>
   <div class="row" id="dateSelection">
     <div>
       <label for="start_date">Ngày bắt đầu</label>
@@ -350,12 +392,12 @@
 
   <div id="pointMergeSelection">
     <label><input id="merge_scenes" type="checkbox" style="width:auto" /> Ghép nhiều cảnh (RAW / Mosaic ổn định)</label>
-    <div class="hint">Chọn RAW hoặc Mosaic ổn định bên dưới. RAW yêu cầu phủ ≥99% dữ liệu và chỉ dùng cảnh khác bù footprint/NoData thiếu. Mosaic ổn định chọn một cảnh mỗi tile, với tùy chọn giữ hoặc loại mây.</div>
+    <div class="hint" data-workspace-help="Quy tắc ghép ảnh quang học">Chọn RAW hoặc Mosaic ổn định bên dưới. RAW yêu cầu phủ ≥99% dữ liệu và chỉ dùng cảnh khác bù footprint/NoData thiếu. Mosaic ổn định chọn một cảnh mỗi tile, với tùy chọn giữ hoặc loại mây.</div>
   </div>
 
   <div id="colorBalanceSelection" hidden>
     <label for="color_balance"><input id="color_balance" type="checkbox" checked style="width:auto" aria-describedby="colorBalanceHelp" /> Cân bằng màu giữa các cảnh</label>
-    <div id="colorBalanceHelp" class="hint">RAW + cân bằng màu: ưu tiên đều màu cho cả xem trước và TIFF. Giá trị phổ được hiệu chỉnh; giữ mây và NoData. Cảnh thiếu vùng chồng lấp sạch mây có thể vẫn lệch màu.</div>
+    <div id="colorBalanceHelp" data-workspace-help="Cách cân bằng màu RAW" class="hint">RAW + cân bằng màu: ưu tiên đều màu cho cả xem trước và TIFF. Giá trị phổ được hiệu chỉnh; giữ mây và NoData. Cảnh thiếu vùng chồng lấp sạch mây có thể vẫn lệch màu.</div>
   </div>
 
   <div id="sceneGroupingSelection" hidden>
@@ -369,40 +411,42 @@
       <label for="max_scene_span_days">Khoảng cách tối đa giữa cảnh sớm nhất và muộn nhất</label>
       <select id="max_scene_span_days"><option value="1">1 ngày</option><option value="3" selected>3 ngày</option><option value="5">5 ngày</option><option value="7">7 ngày</option></select>
     </div>
-    <div id="sceneGroupingHelp" class="hint">Ưu tiên cùng lượt chụp, cùng vệ tinh/quỹ đạo và góc thu nhận gần nhau. Không tự nới ngày khi thiếu độ phủ. Khác tile vẫn được ghép; màu có thể còn khác do mây/sương hoặc thay đổi bề mặt.</div>
+    <div id="sceneGroupingHelp" data-workspace-help="Cách ghép nhóm cảnh" data-help-anchor="scene_grouping" class="hint">Ưu tiên cùng lượt chụp, cùng vệ tinh/quỹ đạo và góc thu nhận gần nhau. Không tự nới ngày khi thiếu độ phủ. Khác tile vẫn được ghép; màu có thể còn khác do mây/sương hoặc thay đổi bề mặt.</div>
   </div>
   <div id="mosaicMaskSelection" hidden>
     <label for="mosaic_mask_clouds">Mây trong Mosaic ổn định</label>
     <select id="mosaic_mask_clouds" aria-describedby="mosaicMaskHelp"><option value="true" selected>Mask mây và bóng mây</option><option value="false">Không mask — giữ mây và bóng mây</option></select>
-    <div id="mosaicMaskHelp" class="hint">Mỗi tile chỉ chọn một cảnh ở cả hai chế độ. Mask loại pixel mây/bóng mây; nơi không có cảnh đã chọn khác che phủ sẽ là NoData. Không mask giữ dữ liệu gốc, kể cả mây.</div>
+    <div id="mosaicMaskHelp" data-workspace-help="Cách xử lý mây và bóng mây" data-help-anchor="mosaic_mask_clouds" class="hint">Mỗi tile chỉ chọn một cảnh ở cả hai chế độ. Mask loại pixel mây/bóng mây; nơi không có cảnh đã chọn khác che phủ sẽ là NoData. Không mask giữ dữ liệu gốc, kể cả mây.</div>
   </div>
 
   <div id="sarMergeSelection" hidden>
     <label><input id="sar_merge_scenes" type="checkbox" style="width:auto" /> Ghép nhiều cảnh SAR (bù vùng thiếu)</label>
-    <div class="hint">Giữ pixel cảnh chính; chỉ bù bằng cảnh cùng phân cực, hướng bay và quỹ đạo tương đối, ưu tiên gần ngày. Tối đa 24 cảnh bổ sung. Có thể khác ngày; nếu vẫn thiếu sẽ cảnh báo và cho tải phần có dữ liệu. Độ phủ ước lượng ở 100 m.</div>
+    <div class="hint" data-workspace-help="Quy tắc ghép ảnh SAR">Giữ pixel cảnh chính; chỉ bù bằng cảnh cùng phân cực, hướng bay và quỹ đạo tương đối, ưu tiên gần ngày. Tối đa 24 cảnh bổ sung. Có thể khác ngày; nếu vẫn thiếu sẽ cảnh báo và cho tải phần có dữ liệu. Độ phủ ước lượng ở 100 m.</div>
   </div>
 
   <div id="timeSeriesSelection">
     <label><input id="time_series_enabled" type="checkbox" /> Time series (GEE, điểm / hình chữ nhật / vector)</label>
-    <div class="hint" id="timeSeriesHint">Lấy mọi cảnh, không lọc ngưỡng mây; NICFI là composite theo kỳ. Chỉ tải sau khi bấm bắt đầu. ROI giữ đúng khung xoay; cảnh không bảo đảm phủ đủ ROI.</div>
-    <div id="timeSeriesBatchControls"></div>
+    <div class="hint" id="timeSeriesHint" data-workspace-help="Cách tìm chuỗi ảnh">Lấy mọi cảnh, không lọc ngưỡng mây; NICFI là composite theo kỳ. Chỉ tải sau khi bấm bắt đầu. ROI giữ đúng khung xoay; cảnh không bảo đảm phủ đủ ROI.</div>
+    <div id="timeSeriesBatchControls">
+      <p class="hint" data-workspace-help="Cách tải theo năm">Nhấn “Bắt đầu tải theo năm” để tìm và tải raster tuần tự từng năm. Mỗi năm có ZIP/CSV riêng; chưa tìm thì số ảnh chưa biết. Đóng tab không dừng tải trên máy chủ.</p>
+    </div>
   </div>
 
   <div id="s2AuxiliarySelection">
-    <label for="s2BandPreset">Band Sentinel-2 SR</label>
+    <label for="s2BandPreset">Band Sentinel-2</label>
     <select id="s2BandPreset">
-      <option value="custom">12 band phổ + lớp phụ tùy chọn</option>
+      <option id="s2BandCustomOption" value="custom">12 band phổ + lớp phụ tùy chọn</option>
       <option value="rgbnir">RGB + NIR · 4 band (B2, B3, B4, B8)</option>
     </select>
     <details id="s2AuxiliaryOptions">
       <summary>Lớp phụ Sentinel-2 · <span id="s2AuxiliaryCount" aria-live="polite"></span></summary>
-      <p class="hint" id="s2AuxiliaryHint">Bỏ chọn tất cả để chỉ tải 12 band phổ.</p>
+      <p class="hint" id="s2AuxiliaryHint" data-workspace-help="Cách chọn lớp phụ">Bỏ chọn tất cả để chỉ tải 12 band phổ.</p>
       <div class="s2-auxiliary-actions">
         <button id="s2AuxiliaryAll" type="button">Chọn tất cả</button>
         <button id="s2AuxiliaryNone" type="button">Bỏ chọn tất cả</button>
       </div>
       <div id="s2AuxiliaryBands" role="group" aria-label="Các lớp phụ cần tải" aria-describedby="s2AuxiliaryHint"></div>
-      <p class="hint">QA10/QA20 luôn rỗng trong GEE; các lớp thiếu hoặc bị mask sẽ là NoData.</p>
+      <p class="hint" data-workspace-help="Lưu ý lớp phụ QA10 và QA20">QA10/QA20 luôn rỗng trong GEE; các lớp thiếu hoặc bị mask sẽ là NoData.</p>
     </details>
   </div>
 
@@ -413,11 +457,21 @@
         <div><label for="cloud_min">Mây tối thiểu (%)</label><input id="cloud_min" type="number" min="0" max="100" step="1" value="0" /></div>
         <div><label for="cloud_max">Mây tối đa (%)</label><input id="cloud_max" type="number" min="0" max="100" step="1" value="100" /></div>
       </div>
-      <div class="hint">Lọc % mây toàn cảnh theo khoảng ngày đã chọn, không phải % mây riêng vùng tải. Ảnh thiếu thông tin mây không nằm trong khoảng lọc.</div>
+      <div class="hint" data-workspace-help="Cách lọc mây toàn cảnh">Lọc % mây toàn cảnh theo khoảng ngày đã chọn, không phải % mây riêng vùng tải. Ảnh thiếu thông tin mây không nằm trong khoảng lọc.</div>
     </div>
   </div>
   <section id="sceneCatalogResults" hidden aria-label="Danh sách ảnh theo phần trăm mây">
-    <div id="sceneCatalogMeta"></div>
+    <div class="scene-catalog-toolbar">
+      <div id="sceneCatalogMeta" role="status"></div>
+      <label for="sceneCatalogSort">Sắp xếp</label>
+      <select id="sceneCatalogSort">
+        <option value="newest">Mới nhất</option>
+        <option value="cloud">Ít mây nhất</option>
+      </select>
+    </div>
+    <p id="sceneCatalogLimit" class="hint" role="status" hidden>Đã chạm giới hạn danh mục. Thu hẹp khoảng ngày để xem đủ ảnh.</p>
+    <p id="sceneCatalogNotice" class="hint" data-workspace-help="Lưu ý về kết quả và tải ảnh" data-help-anchor="sceneCatalogSort" hidden></p>
+    <p id="sceneCatalogStatus" class="hint" role="status"></p>
     <div id="sceneCatalogFootprintSummary" class="hint" role="status"></div>
     <div id="sceneCatalogRows"></div>
     <div class="row"><button id="sceneCatalogPrev" type="button">Trang trước</button><button id="sceneCatalogNext" type="button">Trang sau</button></div>
@@ -428,14 +482,14 @@
     <div id="mfStatus" role="status" aria-live="polite"></div>
     <section id="mfSearchResults" hidden aria-label="Cảnh trong snapshot tìm kiếm">
       <div id="mfSearchMeta"></div>
-      <p id="mfQualityHelp" class="workspace-notice">Coverage là ước lượng trên toàn ROI (S2: 20 m, SAR: 100 m), khác mây/bóng tính trên SCL hợp lệ. N/A không phải 0%. Mây toàn tile không phải mây trong ROI. SCL 0% không bảo đảm không sương, mây mỏng hoặc chất lượng nhìn.</p>
+      <p id="mfQualityHelp" data-workspace-help="Cách đọc thông tin độ phủ và mây" class="workspace-notice">Coverage là ước lượng trên toàn ROI (S2: 20 m, SAR: 100 m), khác mây/bóng tính trên SCL hợp lệ. N/A không phải 0%. Mây toàn tile không phải mây trong ROI. SCL 0% không bảo đảm không sương, mây mỏng hoặc chất lượng nhìn.</p>
       <p id="mfProcessing" class="hint"></p>
       <div id="mfSceneRows"></div>
       <div class="row"><button id="mfPrev" type="button" disabled>Trang trước</button><button id="mfNext" type="button" disabled>Trang sau</button></div>
       <p id="mfPage" class="hint"></p>
       <p id="mfSelected" role="status" aria-live="polite" aria-atomic="true">Đã chọn 0 / 10 cảnh</p>
       <div id="mfSelectedSources" aria-label="Nguồn đã chọn theo thứ tự ưu tiên"></div>
-      <div class="row"><button id="mfClearSelection" type="button">Bỏ chọn tất cả</button><button id="mfPreflight" type="button" disabled>Kiểm tra trước tải</button></div>
+      <div id="mfSelectionActions" class="row"><button id="mfClearSelection" type="button">Bỏ chọn tất cả</button><button id="mfPreflight" type="button" disabled>Kiểm tra trước tải</button></div>
     </section>
     <section id="mfConfirmation" hidden aria-labelledby="mfConfirmTitle">
       <h4 id="mfConfirmTitle" tabindex="-1">Xác nhận lưới và dung lượng</h4>
@@ -449,7 +503,7 @@
       <h4>Job nền · snapshot cố định</h4>
       <div id="mfJobStatus" role="status" aria-live="polite"></div>
       <progress id="mfProgress" max="1" value="0" aria-label="Số cảnh đã xử lý"></progress>
-      <p class="hint">Đổi form không thay đổi job đang chạy. Tự kiểm tra mỗi 2 giây khi tab hiển thị; lỗi mạng thử lại tối đa mỗi 15 giây. Reload khôi phục job gần nhất (kết quả lưu tối đa 24 giờ không hoạt động).</p>
+      <p class="hint" data-workspace-help="Cách theo dõi tải đồng khung">Đổi form không thay đổi job đang chạy. Tự kiểm tra mỗi 2 giây khi tab hiển thị; lỗi mạng thử lại tối đa mỗi 15 giây. Reload khôi phục job gần nhất (kết quả lưu tối đa 24 giờ không hoạt động).</p>
       <div id="mfJobScenes"></div>
       <a id="mfZip" hidden>Tải ZIP các TIFF thành công + manifest.json</a>
       <button id="mfRetryJob" type="button" hidden>Kiểm tra lại job</button>
@@ -460,17 +514,17 @@
     <details class="workspace-disclosure">
       <summary>Đếm ảnh và xuất CSV</summary>
       <div class="workspace-details-body">
-        <p id="imageInventoryHint" class="hint">Đếm mọi cảnh giao vùng trong khoảng ngày, kể cả cảnh có mây hoặc chỉ phủ một phần vùng.</p>
+        <p id="imageInventoryHint" data-workspace-help="Cách đếm ảnh" data-help-anchor="btnCountImages" class="hint">Đếm mọi cảnh giao vùng trong khoảng ngày, kể cả cảnh có mây hoặc chỉ phủ một phần vùng.</p>
         <button id="btnCountImages" type="button" aria-describedby="imageInventoryHint">Đếm ảnh</button>
         <div id="imageCountStatus" role="status" aria-live="polite" aria-atomic="true"></div>
         <a id="imageInventoryCsv" hidden>Tải danh sách CSV</a>
       </div>
     </details>
   </section>
-  <button id="btnSearch" type="button">Tìm ảnh (ít mây nhất)</button>
+  <button id="btnSearch" type="button">Tìm ảnh</button>
   <div id="status" role="status" aria-live="polite"></div>
   <div id="searchTiming" class="hint" role="status" aria-live="polite"></div>
-  <section id="umbraResults" aria-label="Ảnh Umbra Open Data" hidden>
+  <section id="umbraResults" aria-label="Ảnh SAR Open Data" hidden>
     <p id="umbraResultStatus" role="status"></p>
     <div id="umbraScenes"></div>
     <button id="umbraPrev" type="button" disabled>Trang trước</button>
@@ -485,6 +539,7 @@
 
   <div id="plan">
     <div id="planMeta"></div>
+    <p id="planMethodNote" class="hint" data-workspace-help="Cách chọn cảnh ghép" data-help-anchor="planMeta" hidden></p>
     <div id="planScenes"></div>
     <button id="confirmComposite">Xác nhận và chạy</button>
     <button id="cancelComposite">Hủy</button>
@@ -514,7 +569,7 @@
       <option value="bbox">Khung tọa độ WGS84 (nhập riêng)</option>
       <option value="commune">Xã/phường từ Khám phá</option>
     </select>
-    <div id="esriPointInfo" class="hint">Dùng tọa độ, bán kính và góc xoay đã chọn trong Khám phá.</div>
+    <div id="esriPointInfo" data-workspace-help="Vùng dùng để tải Esri" class="hint">Dùng tọa độ, bán kính và góc xoay đã chọn trong Khám phá.</div>
     <div id="esriBboxFields" hidden>
       <label>West, South, East, North (kinh độ / vĩ độ)</label>
       <div class="row">
@@ -533,7 +588,7 @@
     </div>
     <label>Giới hạn tile (1–20.000)</label>
     <input id="esriMaxTiles" type="number" min="1" max="20000" value="4000" />
-    <div class="hint">Ảnh RGB mosaic hiện tại, không phải surface reflectance; không lọc ngày/mây. Zoom không bảo đảm độ phân giải ảnh gốc. GeoTIFF có mask ranh giới/vùng thiếu. Nguồn: Esri và các nhà cung cấp; cần tuân thủ điều khoản sử dụng.</div>
+    <div class="hint" data-workspace-help="Đặc tính ảnh Esri">Ảnh RGB mosaic hiện tại, không phải surface reflectance; không lọc ngày/mây. Zoom không bảo đảm độ phân giải ảnh gốc. GeoTIFF có mask ranh giới/vùng thiếu. Nguồn: Esri và các nhà cung cấp; cần tuân thủ điều khoản sử dụng.</div>
     <button id="esriStart" type="button">Tải Esri (job nền)</button>
     <div class="row">
       <button id="esriCancel" type="button" disabled>Hủy tải</button>
@@ -554,7 +609,7 @@
     <div id="s1list"></div>
   </div>
 
-  <div class="hint">
+  <div id="workspaceSourceHelp" class="hint workspace-source-info" data-workspace-help="Thông tin và giới hạn nguồn dữ liệu" data-help-anchor="workspaceSourceTitle">
     Chế độ điểm Sentinel-2/Landsat chọn cảnh phủ ≥99% vùng rồi ưu tiên ít mây.
     Bật ghép RAW để giữ pixel gốc và mây của cảnh ưu tiên; chỉ dùng ngày khác bù phần
     footprint/NoData thiếu, kể cả cùng tile. Điểm độ trong dùng mean băng xanh trên ROI ở lưới 1 km.
@@ -570,17 +625,383 @@
 </div>
 <div class="workspace-map">
   <div id="map" role="region" aria-label="Bản đồ chọn vùng dữ liệu"></div>
-  <p id="workspaceMapHint" class="workspace-map-hint">Chọn điểm trên bản đồ hoặc nhập tọa độ.</p>
+  <div id="roiDock" hidden>
+    <div id="roiTools" role="group" aria-label="Vùng quan tâm">
+      <button type="button" id="roiFindPlace" data-tool="place" aria-label="Tìm địa điểm">
+        <svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      </button>
+      <button type="button" data-tool="point" aria-label="Theo vị trí">
+        <svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+      </button>
+      <button type="button" data-tool="rectangle" aria-label="Vẽ AOI">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/></svg>
+      </button>
+      <button type="button" data-tool="province" aria-label="Theo tỉnh / thành phố">
+        <svg viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15"/></svg>
+      </button>
+      <button type="button" data-tool="commune" aria-label="Theo xã / phường">
+        <svg viewBox="0 0 24 24"><path d="m2 11 10-8 10 8M5 9v12h14V9m-9 12v-7h4v7"/></svg>
+      </button>
+      <button type="button" data-tool="vector" aria-label="Tải lên file AOI">
+        <svg viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></svg>
+      </button>
+      <button type="button" data-tool="reference" aria-label="Lấy AOI từ file GeoTIFF mẫu">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M8 21h11a2 2 0 0 0 2-2V8M3 14l5-5 4 4 2-2 3 3"/><circle cx="13" cy="7" r="1"/></svg>
+      </button>
+    </div>
+    <span id="roiTooltip" aria-hidden="true" hidden></span>
+    <section id="roiPopover" role="dialog" aria-labelledby="workspaceRoiTitle" hidden>
+      <header><h3 id="workspaceRoiTitle">Vùng quan tâm</h3>
+        <button type="button" id="roiDismiss" aria-label="Đóng cửa sổ vùng quan tâm">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+        </button>
+      </header>
+      <div id="roiPlace" hidden></div>
+      <div id="roiParameters" class="workspace-details-body"></div>
+    </section>
+  </div>
+  <div class="workspace-map-tools" role="group" aria-label="Công cụ vùng quan tâm">
+    <form id="mapPlaceForm" role="search" aria-label="Tìm trên bản đồ">
+      <label class="workspace-sr-only" for="mapPlaceQuery">Tìm địa danh hoặc tọa độ</label>
+      <input id="mapPlaceQuery" type="search" placeholder="Địa danh hoặc vĩ độ, kinh độ" autocomplete="off" />
+      <button type="submit" title="Tìm địa danh hoặc tọa độ">Tìm</button>
+    </form>
+    <div class="workspace-map-actions">
+      <button type="button" id="mapDrawRoi" title="Kéo trên bản đồ để vẽ ROI. Nhấn Esc để hủy.">Vẽ ROI</button>
+      <button type="button" id="mapUseViewport" aria-label="Lấy khung nhìn" aria-controls="mapViewportPanel" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+        <span>Lấy khung nhìn</span>
+      </button>
+      <button type="button" id="mapFitRoi" title="Xem toàn vùng quan tâm">Về ROI</button>
+      <select id="mapFootprintMode" aria-label="Hiển thị footprint" hidden>
+        <option value="all">Footprint · Toàn bộ</option>
+        <option value="selected" selected>Footprint · Cảnh đang chọn</option>
+        <option value="off">Ẩn footprint</option>
+      </select>
+    </div>
+    <div id="mapPreviewModes" class="workspace-map-actions" role="group" aria-label="Ảnh xem trước trên bản đồ" hidden>
+      <button type="button" data-preview="roi" aria-pressed="true">Theo ROI</button>
+      <button type="button" data-preview="scene" aria-pressed="false" aria-label="Xem toàn cảnh đang chọn">Toàn cảnh</button>
+      <button type="button" data-preview="off" aria-pressed="false">Tắt xem trước</button>
+    </div>
+    <select id="mapPreviewBand" aria-label="Phân cực ảnh xem trước trên bản đồ" hidden></select>
+    <div id="mapPlacePanel" class="workspace-map-feedback" hidden>
+      <p id="mapPlaceStatus" role="status"></p>
+      <ul id="mapPlaceResults" aria-label="Địa danh tìm được"></ul>
+    </div>
+    <p id="mapPreviewStatus" class="workspace-map-feedback" role="status" hidden></p>
+    <p id="mapRoiStatus" class="workspace-map-feedback" role="status" hidden></p>
+    <div id="mapViewportPanel" class="workspace-map-feedback" role="group" aria-labelledby="mapViewportTitle" hidden>
+      <strong id="mapViewportTitle">ROI từ vùng đang xem</strong>
+      <p id="mapViewportSize"></p>
+      <div class="workspace-viewport-actions">
+        <button type="button" id="mapViewportCancel">Hủy</button>
+        <button type="button" id="mapViewportConfirm" aria-describedby="mapViewportSize">Dùng vùng này</button>
+      </div>
+    </div>
+  </div>
+  <div class="workspace-map-hint">
+    <p id="workspaceMapHint" class="hint" data-workspace-help="Cách vẽ ROI trên bản đồ">Kéo trên bản đồ để vẽ ROI. Nhấn Esc để hủy.</p>
+  </div>
+  <div id="taskingMapLegend" class="tasking-map-legend" hidden>
+    <span id="taskingMapLabel"></span>
+    <div class="tasking-legend-items">
+      <span id="taskingTrackKey" hidden>Đường bay dự kiến</span>
+      <span id="taskingFootprintKey" hidden>Vùng có lịch chụp</span>
+    </div>
+    <button id="taskingFit" class="workspace-quiet" type="button">Xem toàn vùng và đường bay</button>
+  </div>
+  <div id="analyticsMapLegend" class="analytics-map-legend" hidden>
+    <div class="analytics-legend-head">
+      <strong id="analyticsMapTitle">Lớp phân tích mô phỏng</strong>
+      <span id="analyticsMapCount" class="analytics-legend-count"></span>
+    </div>
+    <div id="analyticsLegendItems" class="analytics-legend-items"></div>
+    <div class="analytics-legend-actions">
+      <button id="analyticsLegendFit" class="workspace-quiet" type="button">Zoom vùng phân tích</button>
+      <button id="analyticsLegendToggle" class="workspace-quiet" type="button" aria-pressed="true">Ẩn lớp</button>
+    </div>
+  </div>
 </div>
 <aside id="workspaceResults" class="workspace-pane workspace-results" aria-labelledby="workspaceResultsTitle" hidden>
   <div class="workspace-pane-heading">
     <h2 id="workspaceResultsTitle" tabindex="-1">Kết quả tìm kiếm</h2>
-    <button id="workspaceClose" class="workspace-quiet" type="button">Sửa bộ lọc</button>
+    <button id="workspaceClose" class="workspace-quiet" type="button">Bộ lọc</button>
   </div>
   <div id="workspaceResultContent" class="workspace-scroll">
-    <p id="workspaceEmpty" class="workspace-empty hint">Chưa có kết quả. Chọn vùng và nguồn trong Khám phá, sau đó tìm dữ liệu.</p>
+    <p id="workspaceEmpty" class="workspace-empty hint">Chưa có kết quả.</p>
   </div>
 </aside>
+<section id="workspaceTasking" class="workspace-pane" aria-labelledby="workspaceTaskingTitle" hidden>
+  <div class="workspace-pane-heading tasking-heading">
+    <h2 id="workspaceTaskingTitle" tabindex="-1">Đặt chụp Tasking <span>Mô phỏng</span></h2>
+    <div class="tasking-heading-actions">
+      <button id="taskingCartBtn" class="workspace-quiet tasking-cart-btn" type="button" aria-label="Mở giỏ hàng đặt chụp">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.2 11.2a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.9-1.4L21.5 7H6.2"/></svg>
+        <span id="taskingCartBadge" class="tasking-cart-badge" hidden>0</span>
+      </button>
+      <button id="taskingFilters" class="workspace-quiet" type="button" aria-controls="taskingForm" hidden>Bộ lọc</button>
+    </div>
+  </div>
+  <div class="workspace-scroll tasking-scroll">
+    <form id="taskingForm" class="workspace-fields tasking-skyfi-form">
+      <details id="taskingPrefs" class="tasking-prefs" open>
+        <summary>
+          <span class="tasking-prefs-title">Tùy chọn chụp ảnh</span>
+          <span id="taskingPrefsSummary" class="tasking-prefs-summary">Quang học</span>
+        </summary>
+        <div class="tasking-prefs-body">
+          <fieldset class="tasking-sensor">
+            <legend class="workspace-sr-only">Loại ảnh</legend>
+            <div class="tasking-sensor-options">
+              <label><input id="taskingSensorOptical" type="radio" name="taskingSensor" value="optical" checked> Quang học</label>
+              <label><input id="taskingSensorSar" type="radio" name="taskingSensor" value="sar"> SAR</label>
+            </div>
+          </fieldset>
+          <div id="taskingResolutionField" class="tasking-resolution-field">
+            <label id="taskingResolutionLabel" class="tasking-sub-label" for="taskingResolutionPreset">Độ phân giải sản phẩm</label>
+            <select id="taskingResolutionPreset"></select>
+          </div>
+          <div id="taskingPolarizationField" class="tasking-polarization-field" hidden>
+            <span id="taskingPolarizationLabel" class="tasking-sub-label">Phân cực SAR</span>
+            <div id="taskingPolarizationOptions" class="tasking-pol-options" role="radiogroup" aria-labelledby="taskingPolarizationLabel"></div>
+          </div>
+          <div id="taskingLookDirectionField" class="tasking-polarization-field" hidden>
+            <span id="taskingLookDirectionLabel" class="tasking-sub-label">Hướng nhìn SAR</span>
+            <div id="taskingLookDirectionOptions" class="tasking-pol-options" role="radiogroup" aria-labelledby="taskingLookDirectionLabel"></div>
+          </div>
+          <div class="tasking-dates-inline">
+            <span class="tasking-sub-label">Cửa sổ thời gian chụp <span>(tối đa 14 ngày)</span></span>
+            <div class="tasking-time-meta">
+              <span id="taskingTzInfo"></span>
+              <span id="taskingNowInfo"></span>
+            </div>
+            <div class="tasking-datetime-grid">
+              <div><label for="taskingStart">Ngày bắt đầu</label><input id="taskingStart" type="date" required></div>
+              <div><label for="taskingStartTime">Giờ bắt đầu</label><input id="taskingStartTime" type="time" required></div>
+              <div><label for="taskingEnd">Ngày kết thúc</label><input id="taskingEnd" type="date" required></div>
+              <div><label for="taskingEndTime">Giờ kết thúc</label><input id="taskingEndTime" type="time" required></div>
+            </div>
+            <div id="taskingWindowSummary" class="tasking-window-summary"></div>
+          </div>
+        </div>
+      </details>
+
+      <fieldset class="tasking-provider" id="taskingProviderGroup">
+        <legend>Nhà cung cấp &amp; Chòm vệ tinh</legend>
+        <div id="taskingProviderOptions" class="tasking-provider-list"></div>
+        <div id="taskingPricingNote" class="tasking-pricing-note" role="status">
+          <span id="taskingPricingSummary">Báo giá tham chiếu theo km² (tự động tính theo diện tích ROI).</span>
+          <a id="taskingPricingConfigLink" href="/provider-settings.html">Nhập API Key</a>
+        </div>
+      </fieldset>
+
+      <details id="taskingAdvanced" class="tasking-advanced">
+        <summary>
+          <span>Tùy chọn nâng cao</span>
+          <span id="taskingAdvancedSummary" class="tasking-prefs-summary"></span>
+        </summary>
+        <div class="tasking-advanced-body">
+          <div class="tasking-satellite-field">
+            <span id="taskingSatelliteLabel" class="tasking-sub-label">Vệ tinh theo hãng</span>
+            <details id="taskingSatellitePicker" class="tasking-satellite-picker">
+              <summary aria-labelledby="taskingSatelliteLabel taskingSatelliteSummary">
+                <span id="taskingSatelliteSummary">Chọn vệ tinh</span>
+              </summary>
+              <div class="tasking-satellite-menu">
+                <div id="taskingSatelliteToolbar" class="tasking-satellite-toolbar" hidden>
+                  <label class="workspace-sr-only" for="taskingSatelliteFilter">Lọc tên vệ tinh</label>
+                  <input id="taskingSatelliteFilter" type="search" placeholder="Lọc tên vệ tinh…" autocomplete="off" />
+                  <div class="tasking-satellite-actions">
+                    <button id="taskingSatelliteAll" type="button" class="workspace-quiet">Chọn tất cả</button>
+                    <button id="taskingSatelliteNone" type="button" class="workspace-quiet">Bỏ chọn</button>
+                    <span id="taskingSatelliteCount" class="hint" aria-live="polite"></span>
+                  </div>
+                </div>
+                <div id="taskingSatelliteState" class="tasking-satellite-state" hidden>
+                  <span id="taskingSatelliteStatus" class="hint" role="status"></span>
+                  <button id="taskingSatelliteRetry" type="button" class="workspace-quiet" hidden>Thử lại</button>
+                </div>
+                <fieldset id="taskingSatelliteList" class="tasking-options">
+                  <legend class="workspace-sr-only">Danh sách vệ tinh</legend>
+                </fieldset>
+              </div>
+            </details>
+          </div>
+          <div class="tasking-param-grid">
+            <div id="taskingCloudField">
+              <label for="taskingMaxCloud">Mây tối đa</label>
+              <select id="taskingMaxCloud">
+                <option value="10">10%</option>
+                <option value="20">20%</option>
+                <option value="30" selected>30%</option>
+                <option value="50">50%</option>
+                <option value="100">100%</option>
+              </select>
+            </div>
+            <div>
+              <label for="taskingOffNadir">Góc nghiêng tối đa</label>
+              <select id="taskingOffNadir">
+                <option value="15">15°</option>
+                <option value="25">25°</option>
+                <option value="30" selected>30°</option>
+                <option value="45">45°</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label for="taskingRecurring">Lịch chụp định kỳ</label>
+            <select id="taskingRecurring">
+              <option value="once" selected>Chụp một lần</option>
+              <option value="weekly">Lặp lại hằng tuần</option>
+              <option value="biweekly">Lặp lại mỗi 2 tuần</option>
+              <option value="monthly">Lặp lại hằng tháng</option>
+            </select>
+          </div>
+        </div>
+      </details>
+    </form>
+
+    <section id="taskingResults" aria-labelledby="taskingResultsTitle" hidden>
+      <h3 id="taskingResultsTitle" tabindex="-1">Cơ hội chụp và lượt bay</h3>
+      <p id="taskingCount" class="hint" role="status"></p>
+      <ul id="taskingWarnings" class="tasking-warnings"></ul>
+      <details id="taskingSatelliteDetails" class="workspace-disclosure">
+        <summary>Đường bay theo vệ tinh</summary>
+        <div id="taskingSatelliteRows"></div>
+      </details>
+      <div id="taskingOpportunities"></div>
+    </section>
+  </div>
+  <div class="workspace-action tasking-action">
+    <div class="tasking-footer-bar">
+      <div class="tasking-footer-meta">
+        <span id="taskingFooterArea" class="tasking-footer-area">Chưa chọn ROI</span>
+        <strong id="taskingFooterOffer" class="tasking-footer-offer">ESA · Miễn phí</strong>
+      </div>
+      <div class="tasking-footer-actions">
+        <button id="taskingSearch" type="submit" form="taskingForm" class="workspace-quiet" title="Xem trước lịch thu nhận và lượt bay dự kiến quanh ROI">Tìm lượt bay</button>
+        <button id="taskingPlan" type="button" class="tasking-add-cart-btn" title="Thêm thẳng vào giỏ — hãng tự chọn lượt chụp phù hợp với yêu cầu của bạn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.2 11.2a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.9-1.4L21.5 7H6.2"/></svg>
+          <span>Thêm vào giỏ</span>
+        </button>
+      </div>
+    </div>
+    <p id="taskingStatus" class="hint" role="status"></p>
+  </div>
+</section>
+<div id="taskingModalBackdrop" class="tasking-modal-backdrop" hidden>
+  <section id="taskingReview" class="tasking-modal" role="dialog" aria-modal="true" aria-labelledby="taskingReviewTitle" hidden>
+    <div class="tasking-modal-check" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+    </div>
+    <h3 id="taskingReviewTitle" tabindex="-1">Đã thêm đơn chụp vào giỏ hàng</h3>
+    <div class="tasking-modal-header-card">
+      <div class="tasking-modal-name-row">
+        <label class="workspace-sr-only" for="taskingOrderName">Tên đơn chụp</label>
+        <input id="taskingOrderName" type="text" value="Đơn chụp mới" maxlength="80" />
+        <span id="taskingReviewBadge" class="tasking-kind"></span>
+      </div>
+      <div class="tasking-modal-window">
+        <span id="taskingReviewDuration" class="hint"></span>
+        <div class="tasking-time-line"><span class="tasking-tz-badge">UTC</span><span id="taskingReviewUtc"></span></div>
+        <div class="tasking-time-line"><span class="tasking-tz-badge">VN</span><span id="taskingReviewLocal"></span></div>
+      </div>
+    </div>
+    <div class="tasking-modal-subtotal">
+      <span class="tasking-modal-subtotal-label">
+        <span id="taskingReviewSubtotalLabel">Tạm tính</span>
+        <small id="taskingReviewRateMeta" class="hint"></small>
+      </span>
+      <strong id="taskingReviewTier">Miễn phí</strong>
+    </div>
+    <dl class="tasking-spec-grid">
+      <div><dt>Vị trí / ROI</dt><dd id="taskingSpecLocation">—</dd></div>
+      <div><dt>Diện tích</dt><dd id="taskingSpecArea">—</dd></div>
+      <div><dt>Loại cảm biến</dt><dd id="taskingSpecSensor">—</dd></div>
+      <div><dt>Độ phân giải</dt><dd id="taskingSpecResolution">—</dd></div>
+      <div><dt>Nhà cung cấp</dt><dd id="taskingSpecProvider">—</dd></div>
+      <div><dt id="taskingSpecSixthLabel">Mây tối đa</dt><dd id="taskingSpecSixthValue">—</dd></div>
+      <div><dt>Khả năng thu nhận</dt><dd id="taskingSpecLikelihood">—</dd></div>
+      <div><dt>Góc nghiêng</dt><dd id="taskingSpecOffNadir">—</dd></div>
+    </dl>
+    <p id="taskingReviewText" class="workspace-sr-only"></p>
+    <details id="taskingReviewRecurring" class="tasking-modal-recurring">
+      <summary>
+        <span>
+          <strong>Đặt chụp định kỳ</strong>
+          <small id="taskingReviewRecurringHint">Lập lịch lặp lại cho vùng ROI này</small>
+        </span>
+        <span id="taskingReviewRecurringBadge" class="tasking-kind">Một lần</span>
+      </summary>
+      <div class="tasking-modal-recurring-body">
+        <label><input type="radio" name="taskingModalRecurring" value="once" checked> Chụp một lần</label>
+        <label><input type="radio" name="taskingModalRecurring" value="weekly"> Hằng tuần</label>
+        <label><input type="radio" name="taskingModalRecurring" value="biweekly"> Mỗi 2 tuần</label>
+        <label><input type="radio" name="taskingModalRecurring" value="monthly"> Hằng tháng</label>
+      </div>
+    </details>
+    <div class="tasking-modal-actions">
+      <button id="taskingCloseReview" type="button" class="workspace-quiet">Đóng</button>
+      <button id="taskingGoToCart" type="button">Đến giỏ hàng</button>
+    </div>
+    <button id="taskingSave" type="button" class="tasking-modal-secondary-link" title="Xuất nhanh đơn này thành tệp JSON">Tải riêng tệp JSON đơn này</button>
+  </section>
+
+  <section id="taskingCartModal" class="tasking-modal tasking-cart-modal" role="dialog" aria-modal="true" aria-labelledby="taskingCartTitle" hidden>
+    <div class="tasking-cart-head">
+      <h3 id="taskingCartTitle" tabindex="-1">Giỏ hàng &amp; Thanh toán <span>Mô phỏng</span></h3>
+      <button id="taskingCartClose" type="button" class="workspace-quiet">Đóng</button>
+    </div>
+    <div id="taskingCartEmpty" class="tasking-cart-empty hint" hidden>
+      Giỏ hàng đang trống. Chọn vùng ROI, tìm lượt bay và bấm <b>Thêm vào giỏ</b> để tạo đơn chụp.
+    </div>
+    <div id="taskingCartItems" class="tasking-cart-items"></div>
+    <form id="taskingCheckoutForm" class="tasking-checkout-form" hidden>
+      <div class="tasking-checkout-fields">
+        <div>
+          <label for="taskingBuyerProject">Tên dự án / Mã tham chiếu</label>
+          <input id="taskingBuyerProject" type="text" placeholder="VD: Giám sát ngập ĐBSCL T12" maxlength="100" />
+        </div>
+        <div class="tasking-param-grid">
+          <div>
+            <label for="taskingBuyerEmail">Email nhận biên nhận</label>
+            <input id="taskingBuyerEmail" type="email" placeholder="ten@donvi.vn" />
+          </div>
+          <div>
+            <label for="taskingPaymentMethod">Thanh toán (mô phỏng)</label>
+            <select id="taskingPaymentMethod">
+              <option value="invoice">Hạn mức tổ chức (PO / Invoice)</option>
+              <option value="card_demo">Thẻ doanh nghiệp (Mô phỏng)</option>
+              <option value="open_data">Dữ liệu mở (Miễn phí)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="tasking-checkout-summary">
+        <div><span>Số đơn chụp</span><strong id="taskingCartCountText">0 đơn</strong></div>
+        <div><span>Tạm tính ước tính</span><strong id="taskingCartSubtotal">$0.00</strong></div>
+        <div class="tasking-checkout-total"><span>Tổng thanh toán (mô phỏng)</span><strong id="taskingCartTotal">$0.00</strong></div>
+      </div>
+      <p class="hint tasking-checkout-note">Chế độ mô phỏng cục bộ — không thu tiền thật và không gửi yêu cầu đến cổng thanh toán hay hãng vệ tinh.</p>
+      <div class="tasking-modal-actions">
+        <button id="taskingCartClear" type="button" class="workspace-quiet">Xóa giỏ hàng</button>
+        <button id="taskingCheckoutSubmit" type="submit">Thanh toán mô phỏng</button>
+      </div>
+    </form>
+    <div id="taskingReceipt" class="tasking-receipt" hidden>
+      <div class="tasking-modal-check" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+      </div>
+      <h4>Đặt đơn mô phỏng thành công</h4>
+      <p id="taskingReceiptMeta" class="hint"></p>
+      <div class="tasking-modal-actions">
+        <button id="taskingReceiptClose" type="button" class="workspace-quiet">Quay lại Tasking</button>
+        <button id="taskingReceiptDownload" type="button">Tải biên nhận JSON</button>
+      </div>
+    </div>
+  </section>
+</div>
 <section id="workspaceJobs" class="workspace-pane workspace-jobs" aria-labelledby="workspaceJobsTitle" hidden>
   <div class="workspace-pane-heading">
     <h2 id="workspaceJobsTitle" tabindex="-1">Tiến trình tải</h2>
@@ -588,6 +1009,13 @@
   <div id="workspaceJobContent" class="workspace-scroll">
     <section id="taskCenter" aria-label="Danh sách tiến trình tải">
       <p id="taskCenterStatus" class="hint" role="status" aria-live="polite">Đang tải danh sách tác vụ…</p>
+      <form id="zipSettings">
+        <label for="zipLimit">T?ng s? lu?ng ZIP t?i ?a</label>
+        <input id="zipLimit" type="number" min="1" step="1" placeholder="T? ??ng" style="width:8em">
+        <button type="submit">?p d?ng</button>
+        <span id="zipNotice" role="status"></span>
+        <p class="hint">?? tr?ng ?? t? ??ng. M?i ngu?n CDSE (OData ho?c S3) t?i 1 g?i, ho?c 2 n?u d??i 2 GB, 3 n?u d??i 1 GB, 5 n?u d??i 500 MB. Gi?i h?n t?ng ?p d?ng cho m?i tab v? ??t l?i khi m?y ch? kh?i ??ng l?i.</p>
+      </form>
       <div class="task-filter">
         <label for="taskFilter">Trạng thái</label>
         <select id="taskFilter">
@@ -609,13 +1037,403 @@
     </details>
   </div>
 </section>
+<section id="workspaceAnalytics" class="workspace-pane analytics-pane" data-analytics-layout="catalog" aria-labelledby="workspaceAnalyticsTitle" hidden>
+  <div class="workspace-pane-heading analytics-heading">
+    <div class="analytics-heading-left">
+      <button id="analyticsBackToCatalog" class="workspace-quiet analytics-back-btn" type="button" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+        <span>Danh mục</span>
+      </button>
+      <h2 id="workspaceAnalyticsTitle" tabindex="-1">Phân tích vệ tinh <span>Mô phỏng</span></h2>
+    </div>
+    <div class="analytics-heading-actions">
+      <button id="analyticsOpenStudioBtn" class="workspace-quiet analytics-studio-switch" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6z"/><path d="M9 3v15m6-12v15"/></svg>
+        <span>Mở bản đồ cấu hình</span>
+      </button>
+      <button id="analyticsCartBtn" class="workspace-quiet tasking-cart-btn" type="button" aria-label="Mở giỏ dịch vụ phân tích">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.2 11.2a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.9-1.4L21.5 7H6.2"/></svg>
+        <span id="analyticsCartBadge" class="tasking-cart-badge" hidden>0</span>
+      </button>
+    </div>
+  </div>
+
+  <div id="analyticsCatalogView" class="workspace-scroll analytics-catalog-scroll">
+    <div class="analytics-container">
+      <section class="analytics-hero" aria-labelledby="analyticsHeroHeading">
+        <img class="analytics-hero-bg" src="/analytics/images/hero-analytics.webp" alt="Ảnh vệ tinh phân tích AI phủ lưới vector khu vực cảng biển và đồng bằng" width="1440" height="810" loading="eager" decoding="async" />
+        <div class="analytics-hero-content">
+          <span class="analytics-eyebrow">Analytics Marketplace</span>
+          <h3 id="analyticsHeroHeading">Biến ảnh vệ tinh thành dữ liệu sẵn sàng ra quyết định</h3>
+          <p class="analytics-hero-copy">Khám phá 12 dịch vụ phân tích nâng cao theo vùng ROI — phát hiện đối tượng, biến động bề mặt, ngập lụt SAR, sức khỏe cây trồng, hàng hải — cùng 6 dịch vụ phân tích đi kèm tùy chọn.</p>
+          <div class="analytics-hero-controls">
+            <div class="analytics-hero-search">
+              <label class="workspace-sr-only" for="analyticsSearchInput">Tìm dịch vụ phân tích</label>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="analyticsSearchInput" type="search" placeholder="Tìm dịch vụ: phát hiện công trình, ngập lụt SAR, NDVI, tàu thuyền…" autocomplete="off" />
+            </div>
+            <button id="analyticsHeroCta" type="button" class="analytics-hero-cta">Cấu hình ngay trên bản đồ <span aria-hidden="true">→</span></button>
+          </div>
+        </div>
+        <div class="analytics-hero-metrics" aria-label="Thông số danh mục phân tích">
+          <div class="analytics-metric-card">
+            <strong>12</strong>
+            <span>Sản phẩm phân tích</span>
+          </div>
+          <div class="analytics-metric-card">
+            <strong>6</strong>
+            <span>Dịch vụ phân tích đi kèm</span>
+          </div>
+          <div class="analytics-metric-card">
+            <strong>Từ $1 – $14/km²</strong>
+            <span>Miễn phí ảnh mở · Giảm 50% phí phân tích</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="analytics-timelines" aria-label="Khung thời gian vận hành">
+        <div class="analytics-timeline-grid" role="group" aria-label="Lọc theo khung thời gian vận hành">
+          <button type="button" class="analytics-timeline-card" data-analytics-timeline="past" aria-pressed="false">
+            <span class="analytics-timeline-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+            </span>
+            <span class="analytics-timeline-text">
+              <strong>Chẩn đoán quá khứ</strong>
+              <small>Chạy phân tích trên kho ảnh lưu trữ để đánh giá lịch sử biến động &amp; hậu thiên tai</small>
+            </span>
+          </button>
+          <button type="button" class="analytics-timeline-card" data-analytics-timeline="present" aria-pressed="false">
+            <span class="analytics-timeline-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3m-2.9-7.1-2.1 2.1M7 17l-2.1 2.1m0-14.2L7 7m10 10 2.1 2.1"/></svg>
+            </span>
+            <span class="analytics-timeline-text">
+              <strong>Đánh giá hiện tại</strong>
+              <small>Trích xuất đối tượng, ngập lụt hoặc cây trồng từ ảnh mới thu nhận gần thời gian thực</small>
+            </span>
+          </button>
+          <button type="button" class="analytics-timeline-card" data-analytics-timeline="future" aria-pressed="false">
+            <span class="analytics-timeline-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4m8-4v4M3 10h18m-8 4h5m-5 4h3"/></svg>
+            </span>
+            <span class="analytics-timeline-text">
+              <strong>Giám sát tương lai</strong>
+              <small>Kết hợp đặt chụp định kỳ (Tasking) &amp; cảnh báo tự động khi có biến động trong ROI</small>
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <section class="analytics-toolbar" aria-label="Bộ lọc dịch vụ phân tích">
+        <div id="analyticsCategoryChips" class="analytics-chip-list" role="group" aria-label="Nhóm dịch vụ phân tích"></div>
+        <div class="analytics-filter-controls">
+          <div class="analytics-select-wrap">
+            <label for="analyticsSensorFilter">Cảm biến</label>
+            <select id="analyticsSensorFilter">
+              <option value="all">Mọi cảm biến</option>
+              <option value="optical">Quang học (Optical)</option>
+              <option value="sar">Radar (SAR xuyên mây)</option>
+              <option value="multispectral">Đa phổ (Multispectral)</option>
+            </select>
+          </div>
+          <div class="analytics-select-wrap">
+            <label for="analyticsTierFilter">Mức chi phí</label>
+            <select id="analyticsTierFilter">
+              <option value="all">Tất cả mức giá</option>
+              <option value="open">Hỗ trợ ảnh mở (-50% phí phân tích)</option>
+              <option value="commercial">Thương mại độ phân giải cao</option>
+            </select>
+          </div>
+          <button id="analyticsResetFilters" type="button" class="workspace-quiet" hidden>Xóa bộ lọc</button>
+        </div>
+        <p id="analyticsResultCount" class="analytics-result-count" role="status" aria-live="polite"></p>
+      </section>
+
+      <section aria-label="Danh sách dịch vụ phân tích">
+        <div id="analyticsCatalogGrid" class="analytics-grid"></div>
+        <div id="analyticsEmptyFilter" class="analytics-empty-state" hidden>
+          <h4>Không tìm thấy dịch vụ phù hợp</h4>
+          <p class="hint">Thử xóa bớt bộ lọc cảm biến hoặc tìm kiếm với từ khóa khác.</p>
+          <button id="analyticsEmptyReset" type="button" class="workspace-quiet">Hiển thị toàn bộ 12 dịch vụ</button>
+        </div>
+      </section>
+
+      <section class="analytics-addons-showcase" aria-labelledby="analyticsAddonsHeading">
+        <div class="analytics-section-head">
+          <div>
+            <h3 id="analyticsAddonsHeading">Dịch vụ phân tích đi kèm (Analytics Add-ons)</h3>
+            <p class="hint">Chọn sẵn các gói xử lý mở rộng bên dưới — tự động áp dụng khi bạn mở cấu hình bất kỳ dịch vụ phân tích nào.</p>
+          </div>
+          <span id="analyticsAddonPreselectCount" class="analytics-addon-badge" role="status" aria-live="polite">Đã chọn 2 gói đi kèm</span>
+        </div>
+        <div id="analyticsAddonsShowcaseGrid" class="analytics-addons-grid"></div>
+      </section>
+    </div>
+  </div>
+
+  <div id="analyticsStudioView" class="workspace-scroll analytics-studio-scroll" hidden>
+    <div id="analyticsSelectedBanner" class="analytics-selected-banner"></div>
+
+    <div class="analytics-roi-card" aria-label="Vùng quan tâm ROI cho phân tích">
+      <div class="analytics-roi-card-head">
+        <strong>Vùng phân tích (ROI)</strong>
+        <span id="analyticsRoiAreaBadge" class="analytics-roi-pill">Chưa chọn ROI</span>
+      </div>
+      <p id="analyticsRoiDesc" class="hint">Vẽ hoặc chọn vùng trên bản đồ bên phải, hoặc nạp nhanh vùng mẫu tại Việt Nam để chạy mô phỏng.</p>
+      <div class="analytics-roi-card-actions">
+        <button id="analyticsDrawRoiBtn" type="button" class="workspace-quiet">Vẽ ROI trên bản đồ</button>
+        <button id="analyticsSampleRoiBtn" type="button" class="workspace-quiet">Dùng vùng mẫu</button>
+      </div>
+    </div>
+
+    <form id="analyticsConfigForm" class="workspace-fields analytics-config-form">
+      <details class="tasking-prefs" open>
+        <summary>
+          <span class="tasking-prefs-title">1. Nguồn ảnh đầu vào &amp; Khung thời gian</span>
+          <span id="analyticsInputSummary" class="tasking-prefs-summary">Ảnh lưu trữ · Hiện tại</span>
+        </summary>
+        <div class="tasking-prefs-body">
+          <div id="analyticsAcquisitionBox" class="analytics-acquisition-box">
+            <div class="analytics-acquisition-head">
+              <strong>Yêu cầu thu nhận ảnh</strong>
+              <span id="analyticsAcquisitionBadge" class="analytics-roi-pill">1 ảnh đơn</span>
+            </div>
+            <p id="analyticsAcquisitionNote" class="hint"></p>
+            <div id="analyticsStereoField" class="analytics-stereo-field" hidden>
+              <span id="analyticsStereoLabel" class="tasking-sub-label">Chế độ chụp lập thể 3D</span>
+              <div class="tasking-pol-options" role="radiogroup" aria-labelledby="analyticsStereoLabel">
+                <button type="button" class="tasking-pol-btn" data-stereo-mode="stereo" role="radio" aria-checked="true">Stereo · 2 góc (×2)</button>
+                <button type="button" class="tasking-pol-btn" data-stereo-mode="tristereo" role="radio" aria-checked="false">Tri-Stereo · 3 góc (×3)</button>
+              </div>
+            </div>
+          </div>
+          <fieldset class="analytics-pairing-group">
+            <legend class="tasking-sub-label">Kết hợp nguồn ảnh vệ tinh</legend>
+            <div id="analyticsPairingList" class="analytics-pairing-list"></div>
+          </fieldset>
+          <fieldset id="analyticsProviderField" class="analytics-pairing-group analytics-provider-field" hidden>
+            <legend class="tasking-sub-label">Hãng vệ tinh chụp <span>(tự động hoặc tự chọn)</span></legend>
+            <div id="analyticsProviderList" class="analytics-provider-list"></div>
+            <p id="analyticsProviderNote" class="analytics-provider-note" hidden></p>
+          </fieldset>
+          <div class="analytics-timeline-pills">
+            <span id="analyticsStudioTimelineLabel" class="tasking-sub-label">Khung thời gian phân tích</span>
+            <div class="tasking-pol-options" role="radiogroup" aria-labelledby="analyticsStudioTimelineLabel">
+              <button type="button" class="tasking-pol-btn" data-studio-timeline="past" role="radio" aria-checked="false">Quá khứ</button>
+              <button type="button" class="tasking-pol-btn" data-studio-timeline="present" role="radio" aria-checked="true">Hiện tại</button>
+              <button type="button" class="tasking-pol-btn" data-studio-timeline="future" role="radio" aria-checked="false">Định kỳ</button>
+            </div>
+          </div>
+          <div class="tasking-param-grid">
+            <div>
+              <label for="analyticsStartDate">Từ ngày</label>
+              <input id="analyticsStartDate" type="date" />
+            </div>
+            <div>
+              <label for="analyticsEndDate">Đến ngày</label>
+              <input id="analyticsEndDate" type="date" />
+            </div>
+          </div>
+          <div id="analyticsCadenceField" hidden>
+            <label for="analyticsCadence">Chu kỳ chạy tự động</label>
+            <select id="analyticsCadence">
+              <option value="weekly">Hằng tuần (7 ngày/lần)</option>
+              <option value="biweekly" selected>Mỗi 2 tuần (14 ngày/lần)</option>
+              <option value="monthly">Hằng tháng (30 ngày/lần)</option>
+            </select>
+          </div>
+        </div>
+      </details>
+
+      <details class="tasking-prefs" open>
+        <summary>
+          <span class="tasking-prefs-title">2. Dịch vụ phân tích đi kèm</span>
+          <span id="analyticsAddonsSummary" class="tasking-prefs-summary">2 gói đi kèm</span>
+        </summary>
+        <div class="tasking-prefs-body">
+          <p class="hint">Tích chọn các dịch vụ bổ sung chạy kèm trên cùng vùng ROI và bộ ảnh đã chọn.</p>
+          <div id="analyticsStudioAddonsList" class="analytics-studio-addons"></div>
+        </div>
+      </details>
+
+      <details class="tasking-advanced">
+        <summary>
+          <span>3. Tham số thuật toán &amp; Đầu ra</span>
+          <span id="analyticsParamsSummary" class="tasking-prefs-summary">Ngưỡng 80% · GeoJSON</span>
+        </summary>
+        <div class="tasking-advanced-body">
+          <div>
+            <label for="analyticsConfidence">Ngưỡng độ tin cậy tối thiểu: <strong id="analyticsConfidenceVal">80%</strong></label>
+            <input id="analyticsConfidence" type="range" min="60" max="95" step="5" value="80" />
+          </div>
+          <div class="tasking-param-grid">
+            <div>
+              <label for="analyticsOutputFormat">Định dạng bàn giao</label>
+              <select id="analyticsOutputFormat">
+                <option value="geojson_geotiff" selected>GeoJSON + GeoTIFF</option>
+                <option value="shapefile_pdf">Shapefile + Báo cáo PDF</option>
+                <option value="full_gis">Gói GIS đầy đủ (GPKG + COG)</option>
+              </select>
+            </div>
+            <div>
+              <label for="analyticsPriority">Tốc độ xử lý</label>
+              <select id="analyticsPriority">
+                <option value="standard" selected>Tiêu chuẩn</option>
+                <option value="rush">Ưu tiên nhanh (+25%)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </details>
+    </form>
+
+    <section id="analyticsRunResult" class="analytics-run-result" aria-labelledby="analyticsRunResultTitle" hidden>
+      <div class="analytics-run-head">
+        <div>
+          <h3 id="analyticsRunResultTitle" tabindex="-1">Kết quả mô phỏng phân tích</h3>
+          <p id="analyticsRunMeta" class="hint"></p>
+        </div>
+        <span class="analytics-sim-tag">Mô phỏng</span>
+      </div>
+      <div id="analyticsRunProgressWrap" class="analytics-run-progress" hidden>
+        <p id="analyticsRunStage" role="status" aria-live="polite">Đang khởi tạo pipeline phân tích…</p>
+        <progress id="analyticsRunProgress" max="100" value="0"></progress>
+      </div>
+      <div id="analyticsRunBody" hidden>
+        <div id="analyticsKpiGrid" class="analytics-kpi-grid"></div>
+        <div class="analytics-chart-card">
+          <h4>Phân bố kết quả theo nhóm đối tượng</h4>
+          <div id="analyticsBreakdownChart" class="analytics-breakdown-chart"></div>
+        </div>
+        <div class="analytics-deliverables-card">
+          <h4>Sản phẩm &amp; Dịch vụ đi kèm đã tổng hợp</h4>
+          <ul id="analyticsDeliverablesList" class="analytics-deliverables-list"></ul>
+        </div>
+        <div class="analytics-result-actions">
+          <button id="analyticsDownloadGeoJson" type="button" class="workspace-quiet">Tải GeoJSON mô phỏng</button>
+          <button id="analyticsDownloadReport" type="button" class="workspace-quiet">Tải báo cáo JSON</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="analyticsStudioFooter" class="workspace-action analytics-studio-footer" hidden>
+    <div class="tasking-footer-bar">
+      <div class="tasking-footer-meta">
+        <span id="analyticsFooterArea" class="tasking-footer-area">Chưa chọn ROI</span>
+        <strong id="analyticsFooterPrice" class="tasking-footer-offer">$0.00</strong>
+      </div>
+      <div id="analyticsFooterBreakdown" class="analytics-footer-breakdown"></div>
+      <div class="tasking-footer-actions">
+        <button id="analyticsRunSimBtn" type="button" class="workspace-quiet">Chạy mô phỏng</button>
+        <button id="analyticsAddToCartBtn" type="button" class="tasking-add-cart-btn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.2 11.2a2 2 0 0 0 2 1.6h8.7a2 2 0 0 0 1.9-1.4L21.5 7H6.2"/></svg>
+          <span>Thêm vào giỏ</span>
+        </button>
+      </div>
+    </div>
+    <p id="analyticsStudioStatus" class="hint" role="status" aria-live="polite"></p>
+  </div>
+</section>
+
+<div id="analyticsModalBackdrop" class="tasking-modal-backdrop" hidden>
+  <section id="analyticsReviewModal" class="tasking-modal" role="dialog" aria-modal="true" aria-labelledby="analyticsReviewTitle" hidden>
+    <div class="tasking-modal-check" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+    </div>
+    <h3 id="analyticsReviewTitle" tabindex="-1">Đã thêm gói phân tích vào giỏ hàng</h3>
+    <div class="tasking-modal-header-card">
+      <div class="tasking-modal-name-row">
+        <label class="workspace-sr-only" for="analyticsOrderName">Tên đơn phân tích</label>
+        <input id="analyticsOrderName" type="text" value="Đơn phân tích mới" maxlength="90" />
+        <span id="analyticsReviewBadge" class="tasking-kind"></span>
+      </div>
+      <p id="analyticsReviewSubline" class="hint"></p>
+    </div>
+    <div class="tasking-modal-subtotal">
+      <span class="tasking-modal-subtotal-label">
+        <span>Tạm tính gói phân tích</span>
+        <small id="analyticsReviewBreakdown" class="hint"></small>
+      </span>
+      <strong id="analyticsReviewTotal">$0.00</strong>
+    </div>
+    <dl class="tasking-spec-grid">
+      <div><dt>Dịch vụ chính</dt><dd id="analyticsSpecService">—</dd></div>
+      <div><dt>Diện tích ROI</dt><dd id="analyticsSpecArea">—</dd></div>
+      <div><dt>Nguồn ảnh</dt><dd id="analyticsSpecImagery">—</dd></div>
+      <div><dt>Hãng vệ tinh chụp</dt><dd id="analyticsSpecProvider">—</dd></div>
+      <div><dt>Khung thời gian</dt><dd id="analyticsSpecTimeline">—</dd></div>
+      <div><dt>Dịch vụ đi kèm</dt><dd id="analyticsSpecAddons">—</dd></div>
+      <div><dt>Định dạng đầu ra</dt><dd id="analyticsSpecFormat">—</dd></div>
+    </dl>
+    <div class="tasking-modal-actions">
+      <button id="analyticsCloseReview" type="button" class="workspace-quiet">Đóng</button>
+      <button id="analyticsGoToCart" type="button">Đến giỏ phân tích</button>
+    </div>
+    <button id="analyticsExportSingleJson" type="button" class="tasking-modal-secondary-link">Tải riêng cấu hình JSON đơn này</button>
+  </section>
+
+  <section id="analyticsCartModal" class="tasking-modal tasking-cart-modal" role="dialog" aria-modal="true" aria-labelledby="analyticsCartTitle" hidden>
+    <div class="tasking-cart-head">
+      <h3 id="analyticsCartTitle" tabindex="-1">Giỏ dịch vụ Phân tích <span>Mô phỏng</span></h3>
+      <button id="analyticsCartClose" type="button" class="workspace-quiet">Đóng</button>
+    </div>
+    <div id="analyticsCartEmpty" class="tasking-cart-empty hint" hidden>
+      Giỏ phân tích đang trống. Chọn một dịch vụ từ danh mục, tùy chỉnh gói đi kèm và bấm <b>Thêm vào giỏ</b>.
+    </div>
+    <div id="analyticsCartItems" class="tasking-cart-items"></div>
+    <form id="analyticsCheckoutForm" class="tasking-checkout-form" hidden>
+      <div class="tasking-checkout-fields">
+        <div>
+          <label for="analyticsBuyerProject">Tên dự án / Mã hồ sơ</label>
+          <input id="analyticsBuyerProject" type="text" placeholder="VD: Đánh giá biến động đô thị Q4" maxlength="100" />
+        </div>
+        <div class="tasking-param-grid">
+          <div>
+            <label for="analyticsBuyerEmail">Email nhận báo cáo</label>
+            <input id="analyticsBuyerEmail" type="email" placeholder="ten@donvi.vn" />
+          </div>
+          <div>
+            <label for="analyticsPaymentMethod">Thanh toán (mô phỏng)</label>
+            <select id="analyticsPaymentMethod">
+              <option value="invoice">Hạn mức tổ chức (PO / Invoice)</option>
+              <option value="card_demo">Thẻ doanh nghiệp (Mô phỏng)</option>
+              <option value="credit_wallet">Số dư tín dụng tài khoản (Mô phỏng)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="tasking-checkout-summary">
+        <div><span>Số gói phân tích</span><strong id="analyticsCartCountText">0 gói</strong></div>
+        <div><span>Phí phân tích &amp; dịch vụ đi kèm</span><strong id="analyticsCartSubtotal">$0.00</strong></div>
+        <div class="tasking-checkout-total"><span>Tổng thanh toán (mô phỏng)</span><strong id="analyticsCartTotal">$0.00</strong></div>
+      </div>
+      <p class="hint tasking-checkout-note">Chế độ mô phỏng cục bộ — không thu tiền thật và không gửi đơn đến nhà cung cấp bên ngoài.</p>
+      <div class="tasking-modal-actions">
+        <button id="analyticsCartClear" type="button" class="workspace-quiet">Xóa giỏ hàng</button>
+        <button id="analyticsCheckoutSubmit" type="submit">Xác nhận đặt phân tích</button>
+      </div>
+    </form>
+    <div id="analyticsReceipt" class="tasking-receipt" hidden>
+      <div class="tasking-modal-check" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+      </div>
+      <h4>Đã khởi tạo đơn phân tích mô phỏng</h4>
+      <p id="analyticsReceiptMeta" class="hint"></p>
+      <div class="tasking-modal-actions">
+        <button id="analyticsReceiptClose" type="button" class="workspace-quiet">Quay lại Phân tích</button>
+        <button id="analyticsReceiptDownload" type="button">Tải biên nhận JSON</button>
+      </div>
+    </div>
+  </section>
+</div>
 
 <script src="/vendor/leaflet/leaflet.js?v=1.9.4"></script>
-<script src="/rectangle.js?v=task-center-2"></script>
-<script src="/selection-state.js?v=1"></script>
-<script src="/s2-layers.js?v=2"></script>
-<script src="/scene-footprints.js?v=2"></script>
-<script src="/scene-thumbnails.js?v=3"></script>
+<script src="/rectangle.js?v=roi-area-1"></script>
+<script src="/roi-area.js?v=1"></script>
+<script src="/selection-state.js?v=3"></script>
+<script src="/s2-layers.js?v=5"></script>
+<script src="/scene-footprints.js?v=6"></script>
+<script src="/scene-thumbnails.js?v=scene-browser-4"></script>
 <script>
 const $ = id => document.getElementById(id);
 
@@ -629,33 +1447,71 @@ function formatError(err) {
   return JSON.stringify(err.detail);
 }
 const map = L.map('map').setView([16.0, 107.0], 6); // Việt Nam
-const sceneFootprints = new window.SceneFootprints.Controller(map, L);
+const sceneFootprints = new window.SceneFootprints.Controller(map, L, document.getElementById('mapFootprintMode'));
 window.ResultFootprints = {
   clear: () => sceneFootprints.clear(),
+  clearSelection: () => sceneFootprints.setState('selected', null),
   fit: extent => requestAnimationFrame(() => sceneFootprints.fit(extent)),
-  add(row, footprint) {
+  add(row, footprint, toggle = true) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = 'Footprint';
-    if (sceneFootprints.bind(row, button, footprint)) row.append(button);
+    if (!sceneFootprints.bind(row, button, footprint, toggle)) return null;
+    row.append(button);
+    return button;
   },
 };
 
-// Base layers: dùng các tile server không bị proxy công ty chặn
+// Giữ cùng giới hạn zoom để đổi lớp nền mà không dịch khung nhìn.
 const layers = {
   'Vệ tinh (Esri)': L.tileLayer(
     'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-      maxZoom: 19,
+      maxZoom: 20, maxNativeZoom: 19,
       attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics'
     }),
-  'Bản đồ (Carto)': L.tileLayer(
-    'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      maxZoom: 20, subdomains: 'abcd',
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+  'Đường phố (Esri)': L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 20, maxNativeZoom: 19,
+      attribution: '<a href="https://goto.arcgisonline.com/maps/World_Street_Map">Esri World Street Map</a>, HERE, Garmin, OpenStreetMap contributors'
+    }),
+  'Địa hình (Esri)': L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 20, maxNativeZoom: 19,
+      attribution: '<a href="https://goto.arcgisonline.com/maps/World_Topo_Map">Esri World Topographic Map</a>, HERE, Garmin, USGS, OpenStreetMap contributors'
+    }),
+  'Đường phố (OpenStreetMap)': L.tileLayer(
+    'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 20, maxNativeZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }),
+  'Đường phố (CARTO)': L.tileLayer(
+    'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
+      maxZoom: 20, maxNativeZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+    }),
+  'Vệ tinh (Esri Wayback)': L.tileLayer(
+    'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/12718/{z}/{y}/{x}', {
+      maxZoom: 20, maxNativeZoom: 19,
+      attribution: '<a href="https://www.arcgis.com/home/item.html?id=b98f2696e07a47f19695e3c57eded357">Esri World Imagery Wayback (2026-12-17)</a> &copy; Esri and contributors'
     })
 };
-layers['Vệ tinh (Esri)'].addTo(map);
+const esriImagery = layers['Vệ tinh (Esri)'];
+const waybackImagery = layers['Vệ tinh (Esri Wayback)'];
+const fallbackBasemap = layers['Đường phố (OpenStreetMap)'];
 const mapLayerControl = L.control.layers(layers).addTo(map);
+for (const layer of Object.values(layers)) {
+  if (layer === fallbackBasemap) continue;
+  // Leaflet vẫn đang hoàn tất tile cuối khi phát sự kiện load.
+  layer.on('load', () => requestAnimationFrame(() => {
+    if (!map.hasLayer(layer)) return;
+    const tiles = layer.getContainer().querySelectorAll('img.leaflet-tile');
+    if (tiles.length && !Array.from(tiles).some(tile => tile.naturalWidth > 0)) {
+      map.removeLayer(layer);
+      (layer === esriImagery ? waybackImagery : fallbackBasemap).addTo(map);
+    }
+  }));
+}
+esriImagery.addTo(map);
 
 let marker = null;
 let roiLayer = null;
@@ -674,6 +1530,7 @@ function provinceStyle(feature) {
   return {
     color: feature.properties.id === selectedProvinceId ? '#fbbf24' : '#94a3b8',
     weight: feature.properties.id === selectedProvinceId ? 3 : 1,
+    className: 'roi-fill',
     fillColor: '#2563eb',
     fillOpacity: feature.properties.id === selectedProvinceId ? 0.22 : 0.03,
   };
@@ -683,7 +1540,7 @@ function selectProvince(provinceId, fit = true) {
   const active = $('selection_mode').value === 'province';
   selectedProvinceId = active && provinceId ? provinceId : null;
   $('clearProvinceSelection').disabled = !selectedProvinceId;
-  $('provinceInfo').textContent = 'Chọn tỉnh/thành hoặc bấm trực tiếp trên bản đồ.';
+  $('provinceInfo').textContent = '';
   let selectedLayer = null;
   provinceLayer?.eachLayer(layer => {
     layer.setStyle(provinceStyle(layer.feature));
@@ -691,7 +1548,10 @@ function selectProvince(provinceId, fit = true) {
   });
   if (!selectedLayer) return;
   selectedLayer.bringToFront();
-  $('provinceInfo').textContent = selectedLayer.feature.properties.name;
+  const areaKm2 = globalThis.RoiArea?.rememberAdminGeometry('province', selectedProvinceId, selectedLayer.feature);
+  $('provinceInfo').textContent = areaKm2 != null
+    ? `${selectedLayer.feature.properties.name} · Diện tích: ${globalThis.RoiArea.formatKm2(areaKm2)}`
+    : selectedLayer.feature.properties.name;
   if (fit) map.fitBounds(selectedLayer.getBounds(), {padding: [30, 30]});
 }
 
@@ -707,7 +1567,7 @@ async function loadProvinces() {
     if (!listRes.ok || !geometryRes.ok) throw new Error('Khong the tai dia gioi hanh chinh');
     const listData = await listRes.json();
     const geojson = await geometryRes.json();
-    $('province_id').innerHTML = '<option value="">Chon tinh/thanh pho</option>';
+    $('province_id').innerHTML = '<option value="">Chọn tỉnh/thành phố</option>';
     for (const province of listData.provinces) {
       const option = document.createElement('option');
       option.value = province.id;
@@ -819,7 +1679,7 @@ async function selectCommune(communeId) {
   if (communeLayer) map.removeLayer(communeLayer);
   communeLayer = null;
   if (!communeId || $('selection_mode').value !== 'commune') {
-    $('communeInfo').textContent = 'Chọn xã/phường để xem địa giới trên bản đồ.';
+    $('communeInfo').textContent = '';
     return;
   }
   const request = new AbortController();
@@ -833,12 +1693,15 @@ async function selectCommune(communeId) {
     const label = document.createElement('span');
     label.textContent = `${feature.properties.name} — ${feature.properties.province_name}`;
     communeLayer = L.geoJSON(feature, {
-      style: {color: '#fbbf24', weight: 3, fillColor: '#2563eb', fillOpacity: 0.18},
+      style: {className: 'roi-fill', color: '#fbbf24', weight: 3, fillColor: '#2563eb', fillOpacity: 0.18},
       onEachFeature: (_feature, layer) => layer.bindTooltip(label, {sticky: true}),
     }).addTo(map);
     communeLayer.bringToFront();
     map.fitBounds(communeLayer.getBounds(), {padding: [30, 30]});
-    $('communeInfo').textContent = label.textContent;
+    const areaKm2 = globalThis.RoiArea?.rememberAdminGeometry('commune', communeId, feature);
+    $('communeInfo').textContent = areaKm2 != null
+      ? `${label.textContent} · Diện tích: ${globalThis.RoiArea.formatKm2(areaKm2)}`
+      : label.textContent;
   } catch (error) {
     if (!request.signal.aborted && $('selection_mode').value === 'commune' && $('commune_id').value === communeId) {
       $('communeInfo').textContent = 'Không thể tải địa giới: ' + error.message;
@@ -945,12 +1808,19 @@ function renderCompositePlan(data) {
   const methodName = COMPOSITE_METHOD_NAMES[data.method] || data.method;
   let summary;
   if (isBaseScore) {
-    summary = `Có <b>${data.candidate_scene_count}</b> scene ứng viên; sẽ giữ <b>${data.selected_scene_count}</b> scene (tối đa 6 scene tốt nhất mỗi tile) để cảnh tốt nhất làm nền, cảnh khác chỉ lấp pixel bị mask.`;
+    summary = `<b>${data.candidate_scene_count}</b> cảnh ứng viên · giữ <b>${data.selected_scene_count}</b> cảnh.`;
   } else if (isFullComposite) {
-    summary = `Có <b>${data.candidate_scene_count}</b> scene ứng viên; sẽ chọn <b>${data.selected_scene_count}</b> scene trong nhất theo mean băng xanh. Thời gian ước lượng: <b>${formatEstimate(data.estimated_seconds)}</b> (ước tính thô).`;
+    summary = `<b>${data.candidate_scene_count}</b> cảnh ứng viên · chọn <b>${data.selected_scene_count}</b> cảnh. Ước tính: <b>${formatEstimate(data.estimated_seconds)}</b>.`;
   } else {
-    summary = `Có <b>${data.candidate_scene_count}</b> scene ứng viên; sẽ tải/ghép <b>${data.selected_scene_count}</b> scene (mỗi tile một scene).`;
+    summary = `<b>${data.candidate_scene_count}</b> cảnh ứng viên · tải/ghép <b>${data.selected_scene_count}</b> cảnh.`;
   }
+  const methodNote = $('planMethodNote');
+  methodNote.textContent = isBaseScore
+    ? 'Base-score giữ tối đa 6 cảnh tốt nhất cho mỗi tile MGRS/WRS. Cảnh tốt nhất làm nền, các cảnh còn lại chỉ lấp pixel bị mask.'
+    : isFullComposite
+      ? 'Xếp hạng cảnh theo độ trong (trung bình băng xanh) và giữ tối đa 20 cảnh.'
+      : 'Mỗi tile chọn một cảnh.';
+  methodNote.hidden = false;
   $('planMeta').innerHTML =
     `<b>${methodName}</b><br>` +
     `Khoảng ngày: ${data.date_min} → ${data.date_max}<br>` + summary + mosaicOptionsSummary(data.scene_grouping,data.mosaic_mask_clouds);
@@ -970,11 +1840,6 @@ function renderCompositePlan(data) {
     window.ResultFootprints.add(row, scene.footprint);
     $('planScenes').append(row);
   }
-  if (!scenes.length) $('planScenes').innerHTML = isBaseScore
-      ? '<div class="hint">Base-score giữ tối đa 6 scene tốt nhất cho mỗi MGRS/WRS tile.</div>'
-      : isFullComposite
-        ? `<div class="hint">${methodName} xếp hạng cảnh theo độ trong (mean băng xanh) rồi giữ tối đa 20 cảnh.</div>`
-        : '';
   $('plan').style.display = 'block';
   window.ResultFootprints.fit();
 }
@@ -991,6 +1856,12 @@ function displaySearchTiming(response, started) {
   $('searchTiming').textContent = parts.join(' · ');
 }
 
+function checkS2ProcessingLevel(expected, received) {
+  if (expected && received !== expected) {
+    throw new Error('Backend chưa xác nhận mức xử lý Sentinel-2 đã chọn. Khởi động lại ứng dụng rồi tìm ảnh lại.');
+  }
+}
+
 async function requestCompositePlan(body) {
   const version = searchGeneration;
   const started = performance.now();
@@ -1003,7 +1874,9 @@ async function requestCompositePlan(body) {
     const err = await res.json().catch(() => ({detail: res.statusText}));
     throw new Error(formatError(err) || 'Không thể lập kế hoạch composite');
   }
-  return res.json();
+  const plan = await res.json();
+  checkS2ProcessingLevel(body.s2_level, plan.s2_level);
+  return plan;
 }
 
 const TIME_SERIES_DATASETS = new Set(['sentinel2', 'landsat', 'nicfi', 'dynamic_world', 's1gee']);
@@ -1056,9 +1929,9 @@ function updateTimeSeriesVisibility() {
   $('pointMergeSelection').style.display =
     ['point', 'rectangle'].includes($('selection_mode').value) && ['sentinel2', 'landsat'].includes($('dataset').value)
     && !$('time_series_enabled').checked ? '' : 'none';
-  $('btnSearch').textContent = $('dataset').value === 'umbra' ? 'Tìm ảnh Umbra' : window.TimeSeriesBatches?.enabled() ? 'Bắt đầu tải theo năm' : $('dataset').value === 's5p' ? 'Liệt kê từng ảnh Sentinel-5P' : $('time_series_enabled').checked
+  $('btnSearch').textContent = $('dataset').value === 'iceye' ? 'Tìm ảnh ICEYE' : $('dataset').value === 'umbra' ? 'Tìm ảnh Umbra' : window.TimeSeriesBatches?.enabled() ? 'Bắt đầu tải theo năm' : $('dataset').value === 's5p' ? 'Liệt kê từng ảnh Sentinel-5P' : $('time_series_enabled').checked
     ? 'Tìm ảnh time series' : ['sentinel2', 'landsat', 's2', 's2aws'].includes($('dataset').value) && !$('least_cloud_enabled').checked
-      ? 'Liệt kê ảnh theo % mây' : 'Tìm ảnh (ít mây nhất)';
+      ? 'Liệt kê ảnh theo % mây' : 'Tìm ảnh';
 }
 
 async function timeSeriesRequest(url, options = {}) {
@@ -1105,7 +1978,8 @@ async function searchTimeSeries(body) {
 
 function renderTimeSeriesResults(data) {
   sceneFootprints.clear();
-  $('timeSeriesMeta').textContent = `Tổng: ${data.total} cảnh · Không lọc ngưỡng mây.`;
+  const level = data.parameters?.dataset === "sentinel2" ? ` · GEE ${(data.parameters.s2_level || "l2a").toUpperCase()}` : "";
+  $('timeSeriesMeta').textContent = `Tổng: ${data.total} cảnh${level} · Không lọc ngưỡng mây.`;
   const parameters = document.createElement('div');
   parameters.className = 'hint';
   parameters.textContent = 'Thông số ROI / băng / độ phân giải: ' + JSON.stringify(data.parameters || {});
@@ -1227,6 +2101,7 @@ $('time_series_enabled').addEventListener('change', () => {
   pendingCompositeBody = null;
 });
 for (const input of document.querySelectorAll('#sidebar input:not(#time_series_enabled), #sidebar select')) {
+  if (input.id === 'sceneCatalogSort') continue;
   for (const event of ['input', 'change']) input.addEventListener(event, () => {
     invalidateTimeSeries();
     updateTimeSeriesVisibility();
@@ -1250,6 +2125,7 @@ function rotationValue() {
 
 function pointRoiPolygon() {
   const lonRaw = $('lon').value.trim(), latRaw = $('lat').value.trim(), radiusRaw = $('radius_m').value.trim();
+  if (!lonRaw || !latRaw) return null;
   const lon = Number(lonRaw), lat = Number(latRaw), radius = Number(radiusRaw);
   const rotation = rotationValue();
   if (![lon, lat, radius, rotation].every(Number.isFinite) || lon < -180 || lon > 180 ||
@@ -1272,13 +2148,13 @@ function pointQuery(lon, lat) {
     `&rotation_deg=${encodeURIComponent(rotationValue() ?? 0)}`;
 }
 
-function renderResponseRoi(data) {
+function renderResponseRoi(data, recenter = true) {
   if (!data.roi_geometry || !['point', 'rectangle'].includes(data.selection_mode)) return;
   // Rectangle editing layers remain authoritative; preview geometry must not remove handles.
   if (data.selection_mode === 'rectangle') { rectangleEditor.render(); return; }
   if (roiLayer) map.removeLayer(roiLayer);
-  roiLayer = L.geoJSON(data.roi_geometry, {color: '#38bdf8', weight: 2, fillOpacity: 0.05}).addTo(map);
-  map.fitBounds(roiLayer.getBounds(), {padding: [30, 30]});
+  roiLayer = L.geoJSON(data.roi_geometry, {className: 'roi-fill', color: '#38bdf8', weight: 2, fillOpacity: 0.05}).addTo(map);
+  if (recenter) map.fitBounds(roiLayer.getBounds(), {padding: [30, 30]});
 }
 
 function positionBbox() {
@@ -1303,21 +2179,26 @@ function updatePositionMap(recenter = true) {
       return;
     }
     const lat = Number($('lat').value), lon = Number($('lon').value);
-    $('coords').textContent = '';
+    const radiusM = Number($('radius_m').value);
+    const areaKm2 = Number.isFinite(radiusM) && radiusM > 0 ? ((2 * radiusM) * (2 * radiusM)) / 1e6 : null;
+    $('coords').textContent = areaKm2 != null
+      ? `Khung vuông ${(2 * radiusM).toLocaleString('vi-VN')} × ${(2 * radiusM).toLocaleString('vi-VN')} m · Diện tích: ${globalThis.RoiArea ? globalThis.RoiArea.formatKm2(areaKm2) : areaKm2.toLocaleString('vi-VN', {maximumFractionDigits: 4}) + ' km²'}`
+      : '';
     if (marker) marker.setLatLng([lat, lon]);
     else marker = L.marker([lat, lon]).addTo(map);
     roiLayer = L.polygon(polygon.map(([x, y]) => [y, x]), {
-      color: '#fbbf24', weight: 2, fillOpacity: 0.08, interactive: false
+      className: 'roi-fill', color: '#fbbf24', weight: 2, fillOpacity: 0.08, interactive: false
     }).addTo(map);
     if (recenter) map.fitBounds(roiLayer.getBounds(), {padding: [20, 20], maxZoom: 16});
   });
 }
 
-function setPosition(lat, lon) {
+function setPosition(lat, lon, recenter = true) {
   invalidateSearchResults();
   $('lat').value = lat.toFixed(5);
   $('lon').value = lon.toFixed(5);
-  updatePositionMap();
+  updatePositionMap(recenter);
+  document.dispatchEvent(new Event('workspace-roi-picked'));
 }
 
 for (const id of ['lon', 'lat', 'radius_m']) {
@@ -1340,10 +2221,12 @@ $('rotation_reset').addEventListener('click', () => {
   $('rotation_deg').value = $('rotation_slider').value = '0';
   $('rotation_deg').dispatchEvent(new Event('input'));
 });
-$('selection_mode').addEventListener('change', () => updatePositionMap());
+$('selection_mode').addEventListener('change', () => updatePositionMap(false));
 
 map.on('click', e => {
-  if ($('selection_mode').value === 'point') setPosition(e.latlng.lat, e.latlng.lng);
+  if ($('selection_mode').value === 'point') {
+    setPosition(e.latlng.lat, RectangleROI.wrapLongitude(e.latlng.lng));
+  }
 });
 
 $('sar_merge_scenes').addEventListener('change', invalidateSearchResults);
@@ -1351,7 +2234,7 @@ $('selection_mode').addEventListener('change', setSelectionMode);
 $('dataset').addEventListener('change', () => {
   const selection = $('selection_mode');
   const reference = $('selection_mode_reference');
-  reference.disabled = $('dataset').value === 'umbra';
+  reference.disabled = ['umbra', 'iceye'].includes($('dataset').value);
   if (reference.disabled && selection.value === 'reference') {
     selection.value = 'point';
     selection.dispatchEvent(new Event('change', {bubbles:true}));
@@ -1383,7 +2266,7 @@ function opticalSceneBody(selectionMode, provinceId, communeId, lon, lat) {
     province_id: selectionMode === 'province' ? provinceId : null,
     commune_id: selectionMode === 'commune' ? communeId : null,
     dataset: $('dataset').value,
-    ...($('dataset').value === 'sentinel2' ? {platform:window.MatchedFrame?.platform() ?? null} : {}),
+    ...(['sentinel2', 's2', 's2aws'].includes($('dataset').value) ? {platform:window.MatchedFrame?.platform() ?? null} : {}),
     ...(window.S2Layers?.request() || {}),
     ...colorBalanceRequest(selectionMode),
     ...mosaicOptionsRequest(selectionMode),
@@ -1407,9 +2290,11 @@ function opticalSceneBody(selectionMode, provinceId, communeId, lon, lat) {
 
 let pendingCompositeBody = null;
 let sceneCatalog = null;
+let sceneCatalogSelection = null;
 let sceneCatalogGeneration = 0;
 let searchGeneration = 0;
 function invalidateSearchResults() {
+  document.dispatchEvent(new Event('workspace-search-invalidated'));
   window.SceneInventory?.invalidate();
   window.S5P?.invalidate();
   window.Umbra?.invalidate();
@@ -1424,12 +2309,17 @@ function invalidateSearchResults() {
   $('status').textContent = '';
   $('btnSearch').disabled = false;
 }
-const rectangleEditor = new RectangleROI.Controller({map, L, element:$, onChange:value => {
-  if (typeof SelectionState !== 'undefined') SelectionState.setManualDraft(value);
-  invalidateSearchResults();
-}});
+const rectangleEditor = new RectangleROI.Controller({
+  map, L, element:$,
+  onChange(value) {
+    if (typeof SelectionState !== 'undefined') SelectionState.setManualDraft(value);
+    invalidateSearchResults();
+  },
+  onDraw() { document.dispatchEvent(new Event('workspace-roi-picked')); },
+});
 for (const input of document.querySelectorAll('#sidebar input, #sidebar select')) {
-  if (input.id.startsWith('esri') || input.id.startsWith('mf') || input.id.startsWith('rect_') || input.id === 'rectangleGrdIds') continue;
+  if (input.id.startsWith('esri') || input.id.startsWith('mf') || input.id.startsWith('rect_') ||
+      input.id === 'rectangleGrdIds' || input.id === 'sceneCatalogSort') continue;
   for (const event of ['input', 'change']) input.addEventListener(event, invalidateSearchResults);
 }
 $('rectangleGrdCrop').addEventListener('click', () => {
@@ -1457,8 +2347,9 @@ function updateCloudSelection() {
   $('mosaicMaskSelection').hidden = !opticalMergeAvailable() || mosaicMethod !== 'mosaic';
   $('colorBalanceSelection').hidden = !colorBalanceAvailable();
   const dem = $('dataset').value.startsWith('dem_');
+  const openSar = ['umbra', 'iceye'].includes($('dataset').value);
   $('demHint').hidden = !dem;
-  $('dateSelection').style.display = dem ? 'none' : '';
+  $('dateSelection').style.display = dem || openSar ? 'none' : '';
   if (dem) $('pointMergeSelection').style.display = 'none';
   else $('pointMergeSelection').style.display = ['point', 'rectangle'].includes($('selection_mode').value) && ['sentinel2', 'landsat'].includes($('dataset').value) && !$('time_series_enabled').checked ? '' : 'none';
   const rectangleExternal = $('selection_mode').value === 'rectangle' && ['s2', 's2aws'].includes($('dataset').value);
@@ -1469,77 +2360,117 @@ function updateCloudSelection() {
   $('cloudSelection').hidden = !supported || timeSeries;
   const listing = supported && !timeSeries && !$('least_cloud_enabled').checked;
   $('cloudRange').hidden = !listing;
-  $('btnSearch').textContent = $('dataset').value === 'umbra' ? 'Tìm ảnh Umbra' : $('dataset').value === 's5p' ? 'Liệt kê từng ảnh Sentinel-5P' : dem ? 'Tải DEM GeoTIFF (30 m)' : listing ? 'Liệt kê ảnh theo % mây' : timeSeries ? 'Tìm chuỗi thời gian' : rectangleExternal ? 'Liệt kê ảnh (bao ngoài ROI)' : 'Tìm ảnh (ít mây nhất)';
+  $('btnSearch').textContent = openSar ? ($('dataset').value === 'iceye' ? 'Tìm ảnh ICEYE' : 'Tìm ảnh Umbra') : $('dataset').value === 's5p' ? 'Liệt kê từng ảnh Sentinel-5P' : dem ? 'Tải DEM GeoTIFF (30 m)' : listing ? 'Liệt kê ảnh theo % mây' : timeSeries ? 'Tìm chuỗi thời gian' : rectangleExternal ? 'Liệt kê ảnh (bao ngoài ROI)' : 'Tìm ảnh';
   sceneCatalog = null;
   sceneCatalogGeneration++;
   sceneFootprints.clear();
+  window.CatalogMapPreview?.show(null);
   $('sceneCatalogResults').hidden = true;
 }
 function renderSceneCatalog(data) {
   const newSearch = sceneCatalog?.search_id !== data.search_id;
   sceneCatalog = data;
   const gee = data.parameters.source === 'gee';
-  $('sceneCatalogMeta').textContent = `${data.total} ảnh — ${data.total ? data.offset + 1 : 0}–${data.offset + data.scenes.length}; mây ${data.parameters.cloud_min}–${data.parameters.cloud_max}%` +
-    (data.parameters.truncated ? ' — Đã chạm giới hạn catalogue; thu hẹp khoảng ngày để xem đủ ảnh.' : '') +
+  const s2SrcName = data.parameters.source === 'aws' ? 'AWS' : data.parameters.source === 'cdse' ? 'CDSE' : 'GEE';
+  const datasetName = ['sentinel2', 's2', 's2aws'].includes(data.parameters.dataset)
+    ? `Sentinel-2 ${s2SrcName} ${(data.parameters.s2_level || 'l2a').toUpperCase()}`
+    : Array.from($('dataset').options || []).find(option => option.value === data.parameters.dataset)?.textContent;
+  const dates = [data.parameters.start_date, data.parameters.end_date].filter(Boolean).join(' – ');
+  $('sceneCatalogMeta').textContent = [
+    `${data.total} cảnh`, datasetName, dates,
+    `mây toàn cảnh ${data.parameters.cloud_min}–${data.parameters.cloud_max}%`,
+  ].filter(Boolean).join(' · ');
+  $('sceneCatalogSort').value = data.sort || 'newest';
+  $('sceneCatalogLimit').hidden = !data.parameters.truncated;
+  const notice = $('sceneCatalogNotice');
+  notice.textContent =
+    (data.scenes.length ? 'Chọn một cảnh để làm nổi bật ranh giới và hiển thị ảnh xem trước. ' : '') +
     (data.parameters.selection_mode === 'rectangle' && ['aws', 'cdse'].includes(data.parameters.source)
-      ? ' — Tìm theo bao ngoài ROI; cảnh có thể chỉ giao một phần khung xoay. Crop dùng snapshot hình chữ nhật.' : '') +
+      ? 'Tìm theo bao ngoài ROI. Cảnh có thể chỉ giao một phần khung xoay. Tải cắt theo ROI đã lưu. ' : '') +
     (gee && data.scenes.some(scene => scene.full_scene_download_url)
-      ? ' · Nguyên cảnh có thể vài GB. Trình duyệt bắt đầu tải khi máy chủ tạo xong GeoTIFF.' : '');
+      ? 'Nguyên cảnh có thể vài GB. Trình duyệt bắt đầu tải khi máy chủ tạo xong GeoTIFF.' : '');
+  notice.hidden = !notice.textContent;
   const container = $('sceneCatalogRows'); container.replaceChildren();
   sceneFootprints.clear();
+  window.CatalogMapPreview?.show(null);
+  sceneCatalogSelection = null;
   let footprintCount = 0;
   let thumbnailCount = 0;
   data.scenes.forEach((scene, index) => {
     const row = document.createElement('div'); row.className = 'scene-catalog-row';
-    const label = `${scene.date || ''} · Mây: ${scene.cloud_pct == null ? 'không rõ' : scene.cloud_pct + '%'} · ${scene.platform || ''}`;
-    const thumbnailUrl = `/api/scene-catalog/${encodeURIComponent(data.search_id)}/thumbnail/${data.offset + index}`;
-    let content = row;
+    const label = [scene.platform || datasetName, scene.date].filter(Boolean).join(' · ') || 'Cảnh vệ tinh';
+    const scale = scene.scale_m ?? ({sentinel2:10, s2:10, s2aws:10, landsat:30})[data.parameters.dataset];
+    const facts = [
+      scale == null ? '' : `${scale} m`,
+      `Mây toàn cảnh ${Number.isFinite(scene.cloud_pct) ? Number(scene.cloud_pct.toFixed(2)) + '%' : 'không rõ'}`,
+      Number.isFinite(scene.coverage_pct) ? `Phủ ROI ${Number(scene.coverage_pct.toFixed(2))}%` : '',
+    ].filter(Boolean).join(' · ');
+    const snapshotIndex = scene.snapshot_index ?? data.offset + index;
+    const thumbnailUrl = `/api/scene-catalog/${encodeURIComponent(data.search_id)}/thumbnail/${snapshotIndex}`;
+    const content = document.createElement('div');
+    content.hidden = true;
     const external = ['aws', 'cdse'].includes(data.parameters.source);
-    if (scene.thumbnail_url === thumbnailUrl || external && window.SceneThumbnails?.valid(scene.thumbnail_url)) {
-      thumbnailCount++;
-      row.className += ' scene-catalog-with-thumbnail';
-      const thumbnail = window.SceneThumbnails.create(scene.thumbnail_url, label);
-      content = document.createElement('div');
-      row.append(thumbnail, content);
-    } else if (external) window.SceneThumbnails?.append(row, scene, label);
-    const id = document.createElement('div'); id.textContent = scene.asset_id || scene.name || scene.id;
+    const hasThumbnail = scene.thumbnail_url === thumbnailUrl || external && window.SceneThumbnails?.valid(scene.thumbnail_url);
+    if (hasThumbnail) thumbnailCount++;
+    const details = document.createElement('details');
+    details.className = 'scene-catalog-technical';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Chi tiết cảnh';
+    const id = document.createElement('div');
+    id.textContent = scene.asset_id || scene.name || scene.id || '';
+    details.append(summary, id);
+    if (Array.isArray(scene.bands) && scene.bands.length) {
+      const bands = document.createElement('div');
+      bands.textContent = `Băng phổ: ${scene.bands.join(', ')}`;
+      details.append(bands);
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'scene-catalog-select';
-    if (sceneFootprints.bind(row, button, scene.footprint)) {
-      footprintCount++;
-      button.textContent = label;
-      button.setAttribute('aria-label', `Chọn footprint ${label} · ${id.textContent}`);
-      const selected = document.createElement('span');
-      selected.className = 'scene-catalog-selected';
-      selected.textContent = 'Đã chọn';
-      selected.setAttribute('aria-hidden', 'true');
-      button.append(selected);
-      content.append(button);
-    } else {
-      const heading = document.createElement('div');
-      heading.textContent = label;
-      content.append(heading);
+    const hasFootprint = sceneFootprints.bind(row, button, scene.footprint, false);
+    if (hasFootprint) footprintCount++;
+    if (window.SceneThumbnails) {
+      const thumbnail = window.SceneThumbnails.create(hasThumbnail ? scene.thumbnail_url : null, label, 'span');
+      thumbnail.setAttribute('aria-hidden', 'true');
+      button.append(thumbnail);
     }
-    content.append(id);
+    const copy = document.createElement('span');
+    const heading = document.createElement('strong');
+    heading.textContent = label;
+    const metrics = document.createElement('span');
+    metrics.className = 'scene-catalog-facts';
+    metrics.textContent = facts;
+    const selected = document.createElement('span');
+    selected.className = 'scene-catalog-selected';
+    selected.textContent = 'Đã chọn';
+    selected.setAttribute('aria-hidden', 'true');
+    copy.append(heading, metrics, selected);
+    button.append(copy);
+    button.setAttribute('aria-label', `Xem ảnh ${label} · ${facts}`);
+    row.append(button, content);
     if (scene.download_url) {
       const link = document.createElement('a');
-      link.textContent = gee ? 'Tải theo ROI' : 'Tải ảnh này (GeoTIFF, snapshot ROI)';
+      link.textContent = gee ? 'Tải theo ROI' : 'Tải GeoTIFF';
+      link.title = 'Tải ảnh theo vùng ROI đã lưu trong kết quả tìm kiếm';
       link.href = scene.download_url;
-      link.style.color = 'var(--accent)';
+      link.className = 'scene-download-primary';
       content.appendChild(link);
-      const expected = `/api/scene-catalog/${encodeURIComponent(data.search_id)}/download/${data.offset + index}?extent=scene`;
+      const expected = `/api/scene-catalog/${encodeURIComponent(data.search_id)}/download/${snapshotIndex}?extent=scene`;
       if (gee && scene.full_scene_download_url === expected) {
         const full = document.createElement('a');
         full.textContent = 'Tải nguyên cảnh';
+        full.title = 'Dung lượng có thể vài GB. Tải bắt đầu sau khi tạo xong GeoTIFF.';
         full.href = expected;
         full.target = '_blank';
         full.rel = 'noopener';
-        full.style.cssText = 'color:var(--accent);display:block';
+        full.className = 'scene-download-secondary';
         content.appendChild(full);
       }
     } else {
-      const note = document.createElement('div'); note.textContent = 'Nguồn catalogue này chưa hỗ trợ tải/cắt ROI.'; content.appendChild(note);
+      const note = document.createElement('p');
+      note.className = 'hint';
+      note.textContent = 'Nguồn catalogue này chưa hỗ trợ tải/cắt ROI.';
+      details.append(note);
     }
     const params = data.parameters || {};
     if (params.selection_mode === 'rectangle' && ['aws', 'cdse'].includes(params.source) && scene.id) {
@@ -1550,16 +2481,27 @@ function renderSceneCatalog(data) {
       crop.textContent = params.source === 'aws' ? ' · AWS crop ROI' : ' · CDSE bands crop ROI';
       crop.style.color = 'var(--accent)'; content.appendChild(crop);
       if (params.source === 'cdse') {
+        const useS3 = window.SourceChoices?.getCdseTransport('sentinel2') === 's3';
         const raw = document.createElement('a');
-        raw.href = `/api/s2/download?product_id=${encodeURIComponent(scene.id)}&filename=${encodeURIComponent((scene.name || scene.id) + '.zip')}`;
-        raw.textContent = ' · ZIP nguyên sản phẩm (không cắt ROI)'; raw.style.color = 'var(--accent)'; content.appendChild(raw);
+        raw.href = `${useS3 ? '/api/s2/s3/download' : '/api/s2/download'}?product_id=${encodeURIComponent(scene.id)}&filename=${encodeURIComponent((scene.name || scene.id) + '.zip')}`;
+        raw.textContent = useS3 ? ' · S3 ZIP nguyên sản phẩm (không cắt ROI)' : ' · ZIP nguyên sản phẩm (không cắt ROI)'; raw.style.color = 'var(--accent)'; content.appendChild(raw);
       }
     }
+    window.SceneThumbnails?.expand(row, scene, label, button, {details, onOpen(panel) {
+      if (sceneCatalogSelection?.panel === panel) return;
+      if (sceneCatalogSelection) {
+        sceneCatalogSelection.panel.hidden = true;
+        sceneCatalogSelection.button.setAttribute('aria-expanded', 'false');
+      }
+      sceneCatalogSelection = {panel, button};
+      if (!hasFootprint) sceneFootprints.setState('selected', null);
+      window.CatalogMapPreview?.show(scene.map_preview, label);
+    }});
     container.appendChild(row);
   });
   let footprintSummary = '';
   if (footprintCount) {
-    footprintSummary = `${footprintCount}/${data.scenes.length} cảnh có ranh giới trên bản đồ · Chọn một dòng để giữ nổi bật.`;
+    footprintSummary = `${footprintCount}/${data.scenes.length} cảnh có ranh giới trên bản đồ.`;
   } else if (data.scenes.length) {
     footprintSummary = data.scenes.some(scene => Object.hasOwn(scene, 'footprint'))
       ? 'Trang này chưa có ranh giới cảnh từ nguồn dữ liệu.'
@@ -1572,22 +2514,31 @@ function renderSceneCatalog(data) {
   $('sceneCatalogResults').hidden = false;
   if (newSearch && footprintCount) requestAnimationFrame(() => {
     if (sceneCatalog === data && document.body.classList.contains('has-results')) {
-      sceneFootprints.fit(data.parameters.bbox);
+      const bbox = data.parameters.bbox;
+      if (bbox && [bbox.south, bbox.west, bbox.north, bbox.east].every(Number.isFinite)) {
+        map.fitBounds([[bbox.south, bbox.west], [bbox.north, bbox.east]], {
+          padding:[30, 30], maxZoom:15, animate:false,
+        });
+      } else sceneFootprints.fit();
     }
   });
   $('sceneCatalogPrev').disabled = data.offset === 0;
   $('sceneCatalogNext').disabled = data.offset + data.scenes.length >= data.total;
 }
-async function searchSceneCatalog(offset = null) {
+async function searchSceneCatalog(offset = null, sort = sceneCatalog?.sort || 'newest') {
   const token = ++sceneCatalogGeneration;
   const vectorRoiId = $('selection_mode').value === 'vector' ? window.VectorLayers?.getRoi()?.roi_id : null;
   const btn = $('btnSearch'); btn.disabled = true;
   $('sceneCatalogPrev').disabled = $('sceneCatalogNext').disabled = true;
+  $('sceneCatalogSort').disabled = true;
+  $('sceneCatalogStatus').textContent = offset === null ? '' : 'Đang cập nhật kết quả…';
   $('status').textContent = 'Đang tìm danh sách ảnh…';
   try {
     let response;
+    let level;
     if (offset !== null && sceneCatalog) {
-      response = await fetch(`/api/scene-catalog/${encodeURIComponent(sceneCatalog.search_id)}?offset=${offset}&limit=50`);
+      level = sceneCatalog.parameters.s2_level;
+      response = await fetch(`/api/scene-catalog/${encodeURIComponent(sceneCatalog.search_id)}?offset=${offset}&limit=50&sort=${sort}`);
     } else {
       const allClouds = $('selection_mode').value === 'rectangle' && ['s2', 's2aws'].includes($('dataset').value) && $('least_cloud_enabled').checked;
       const min = allClouds ? '0' : $('cloud_min').value.trim(), max = allClouds ? '100' : $('cloud_max').value.trim();
@@ -1596,6 +2547,7 @@ async function searchSceneCatalog(offset = null) {
       const mode = $('selection_mode').value;
       const body = opticalSceneBody(mode, $('province_id').value, $('commune_id').value,
         mode === 'point' ? Number($('lon').value) : null, mode === 'point' ? Number($('lat').value) : null);
+      level = body.s2_level;
       body.cloud_min = Number(min); body.cloud_max = Number(max);
       body.source = $('dataset').value === 's2aws' ? 'aws' : $('s2_source').value;
       response = await fetch('/api/scene-catalog', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
@@ -1603,15 +2555,32 @@ async function searchSceneCatalog(offset = null) {
     const data = await response.json();
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail));
     if (token !== sceneCatalogGeneration || vectorRoiId && ($('selection_mode').value !== 'vector' || window.VectorLayers?.getRoi()?.roi_id !== vectorRoiId)) return;
+    checkS2ProcessingLevel(level, data.parameters?.s2_level);
     renderSceneCatalog(data);
+    $('sceneCatalogStatus').textContent = '';
     $('status').textContent = data.total ? 'Chọn ảnh cụ thể để tải; không tự chọn lại ảnh ít mây nhất.' : 'Không có ảnh phù hợp khoảng ngày và % mây.';
   } catch (error) {
-    if (token === sceneCatalogGeneration) $('status').textContent = 'Lỗi: ' + error.message;
-  } finally { if (token === sceneCatalogGeneration) btn.disabled = false; }
+    if (token === sceneCatalogGeneration) {
+      const message = 'Lỗi: ' + error.message;
+      $('status').textContent = message;
+      if (offset !== null && sceneCatalog) {
+        $('sceneCatalogStatus').textContent = message;
+        $('sceneCatalogSort').value = sceneCatalog.sort || 'newest';
+        $('sceneCatalogPrev').disabled = sceneCatalog.offset === 0;
+        $('sceneCatalogNext').disabled = sceneCatalog.offset + sceneCatalog.scenes.length >= sceneCatalog.total;
+      }
+    }
+  } finally {
+    if (token === sceneCatalogGeneration) {
+      btn.disabled = false;
+      $('sceneCatalogSort').disabled = false;
+    }
+  }
 }
+$('sceneCatalogSort').addEventListener('change', e => sceneCatalog && searchSceneCatalog(0, e.target.value));
 $('sceneCatalogPrev').addEventListener('click', () => sceneCatalog && searchSceneCatalog(Math.max(0, sceneCatalog.offset - 50)));
 $('sceneCatalogNext').addEventListener('click', () => sceneCatalog && searchSceneCatalog(sceneCatalog.offset + 50));
-for (const id of ['least_cloud_enabled', 'cloud_min', 'cloud_max', 'dataset', 'selection_mode', 'province_id', 'commune_id', 'start_date', 'end_date', 'lon', 'lat', 'radius_m', 'rotation_deg', 'rotation_slider', 'time_series_enabled', 's2_source']) {
+for (const id of ['least_cloud_enabled', 'cloud_min', 'cloud_max', 'dataset', 'selection_mode', 'province_id', 'commune_id', 'start_date', 'end_date', 'lon', 'lat', 'radius_m', 'rotation_deg', 'rotation_slider', 'time_series_enabled', 's2_source', 's2ProcessingLevel']) {
   $(id).addEventListener('change', updateCloudSelection);
 }
 for (const id of ['lon', 'lat', 'radius_m', 'rotation_deg', 'rotation_slider', 'cloud_min', 'cloud_max']) {
@@ -1623,14 +2592,19 @@ $('btnSearch').addEventListener('click', async () => {
   $('searchTiming').textContent = '';
   sceneFootprints.clear();
   const selectionMode = $('selection_mode').value;
+  const dataset = $('dataset').value;
+  if (dataset === 's1raw' && !['point', 'province'].includes(selectionMode)) {
+    $('status').textContent = 'Để tìm Sentinel-1 RAW, hãy chọn Điểm hoặc Tỉnh / Thành phố.';
+    return;
+  }
   if (selectionMode === 'vector') {
     if (window.VectorSearch) return window.VectorSearch.search();
     $('status').textContent = 'Bộ xử lý ROI vector chưa sẵn sàng. Hãy tải lại trang.';
     return;
   }
   if (window.MatchedFrame?.isActive() || selectionMode === 'reference') {
-    if ($('dataset').value === 'umbra') {
-      $('status').textContent = 'Umbra hỗ trợ ROI thủ công hoặc vùng hành chính. Hãy vẽ ROI mới hoặc đổi cách chọn vùng.';
+    if (['umbra', 'iceye'].includes($('dataset').value)) {
+      $('status').textContent = 'Nguồn SAR này hỗ trợ ROI thủ công hoặc vùng hành chính. Hãy vẽ ROI mới hoặc đổi cách chọn vùng.';
       return;
     }
     if (window.MatchedFrame) await window.MatchedFrame.search();
@@ -1663,15 +2637,13 @@ $('btnSearch').addEventListener('click', async () => {
     $('status').textContent = 'Vui long chon xa/phuong truoc.';
     return;
   }
-  const dataset = $('dataset').value;
   $('result').style.display = 'none';
   $('s1result').style.display = 'none';
   $('plan').style.display = 'none';
   pendingCompositeBody = null;
 
-  if (dataset === 'umbra') {
-    const dates = {start_date:$('start_date').value, end_date:$('end_date').value};
-    let body = {...dates, selection_mode:selectionMode};
+  if (dataset === 'umbra' || dataset === 'iceye') {
+    let body = {selection_mode:selectionMode};
     if (rectangleMode) body = RectangleROI.body(body, rectangleEditor.get());
     else if (selectionMode === 'province') body.province_id = provinceId;
     else if (selectionMode === 'commune') body.commune_id = communeId;
@@ -1727,10 +2699,11 @@ $('btnSearch').addEventListener('click', async () => {
     return searchTimeSeries(rectangleMode ? RectangleROI.body(body, rectangleEditor.get()) : body);
   }
 
-  if (rectangleMode && ['s1', 's1slc', 's3'].includes(dataset)) {
+  if (rectangleMode && ['s1', 's1slc', 's1ocn', 's3'].includes(dataset)) {
     $('status').textContent = dataset === 's1'
       ? 'API tìm S1 GRD chưa hỗ trợ bao ngoài ROI. Dùng ID GRD đã biết ở phần hình chữ nhật để cắt/ghép, hoặc chuyển chế độ điểm để tìm.'
       : dataset === 's1slc' ? 'Tìm SLC / cặp InSAR chưa hỗ trợ bbox hình chữ nhật; hãy chuyển sang chế độ điểm. Không tự bỏ ROI.'
+      : dataset === 's1ocn' ? 'Tìm Sentinel-1 OCN chưa hỗ trợ bbox hình chữ nhật; hãy chuyển sang chế độ điểm hoặc tỉnh.'
       : 'Tìm Sentinel-3 chưa hỗ trợ bbox hình chữ nhật; hãy chuyển sang chế độ điểm. ZIP chỉ tải nguyên sản phẩm, không cắt ROI.';
     return;
   }
@@ -1755,6 +2728,11 @@ $('btnSearch').addEventListener('click', async () => {
     if (administrativeMode) return searchProvinceScenes(dataset);
     return $('slc_mode').value === 'pairs' ? searchS1Pairs(lon, lat) : searchS1Slc(lon, lat);
   }
+  if (dataset === 's1ocn') {
+    if (administrativeMode) return searchProvinceScenes(dataset);
+    return searchS1Ocn(lon, lat);
+  }
+  if (dataset === 's1raw') return searchS1Raw(lon, lat, selectionMode === 'province' ? provinceId : null);
   if (dataset === 's1gee') return searchS1Gee(lon, lat);
 
   const body = opticalSceneBody(selectionMode, provinceId, communeId, lon, lat);
@@ -1801,6 +2779,10 @@ async function runSceneSearch(body) {
     }
     const data = await res.json();
     if (version !== searchGeneration || vectorRoiId && !window.VectorSearch?.isCurrent(version, vectorRoiId)) return;
+    if (body.s2_level) {
+      const linkedLevel = new URL(data.download_url, location.origin).searchParams.get('s2_level');
+      checkS2ProcessingLevel(body.s2_level, linkedLevel);
+    }
     if (body.selection_mode === 'point' && body.rotation_deg % 360) {
       const actual = Number(data.rotation_deg);
       const linked = new URL(data.download_url, location.origin).searchParams.get('rotation_deg');
@@ -1819,8 +2801,9 @@ async function runSceneSearch(body) {
       ? ' · Bản đồ phân loại land-cover (mã lớp 0–8; nodata 255)'
       : '';
     const cloudDisplay = data.dataset === 'dynamic_world' ? '' : cloudTxt;
+    const level = data.dataset === "sentinel2" ? ` · GEE ${(body.s2_level || "l2a").toUpperCase()}` : "";
     $('meta').innerHTML =
-      `<b>${data.scene_id.slice(0, 50)}</b><br>` +
+      `<b>${data.scene_id.slice(0, 50)}</b>${level}<br>` +
       `Ngày: <b>${data.date}</b>${cloudDisplay}${methodTxt}${mosaicOptionsSummary(data.scene_grouping,data.mosaic_mask_clouds)}${colorBalanceSummary(data.color_balance)}${landCoverTxt}<br>` +
       `Độ phân giải: ${data.scale_m} m · Băng: ${data.bands.join(', ')} · Góc lưới xuất: ${Number(data.rotation_deg) || 0}°` +
       (data.coverage_pct != null ? ` · Độ phủ: ${data.coverage_pct.toFixed(2)}%` : '');
@@ -1909,7 +2892,11 @@ async function searchS1Gee(lon, lat) {
     renderS1OrbitResults(data, version);
     $('result').style.display = 'block';
     if (data.results?.[0]?.bbox) requestAnimationFrame(() => {
-      if (version === searchGeneration) sceneFootprints.fit(data.results[0].bbox);
+      if (version !== searchGeneration) return;
+      const {south, west, north, east} = data.results[0].bbox;
+      if (data.results.some(item => item.map_preview)) {
+        map.fitBounds([[south, west], [north, east]], {padding:[30,30], maxZoom:15, animate:false});
+      } else sceneFootprints.fit(data.results[0].bbox);
     });
   } catch (e) {
     if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
@@ -1920,7 +2907,12 @@ async function searchS1Gee(lon, lat) {
 
 function renderS1OrbitResults(data, version) {
   sceneFootprints.clear();
+  window.CatalogMapPreview?.show(null);
+  // Return shared nodes before replacing the previous scene list.
+  $('result').append($('preview'), $('dl'));
   const details = document.createElement('div');
+  const selectedPanel = document.createElement('div');
+  selectedPanel.className = 'scene-inline-details';
   const controls = document.createElement('div');
   controls.className = 's1-orbit-options';
   controls.setAttribute('role', 'group');
@@ -1941,7 +2933,7 @@ function renderS1OrbitResults(data, version) {
     for (const scene of result.scenes || []) {
       const row = document.createElement('div');
       row.style.overflowWrap = 'anywhere';
-      window.SceneThumbnails?.append(row, scene, scene.scene_id);
+      window.SceneThumbnails?.append(row, scene, scene.scene_id, 'scene-row-with-thumbnail', false);
       const label = document.createElement('span');
       label.textContent = `${scene.date}: ${scene.scene_id}`;
       row.append(label);
@@ -1958,7 +2950,14 @@ function renderS1OrbitResults(data, version) {
       details.appendChild(full);
     }
     window.DownloadJobs?.bindSelection(result);
-    renderResponseRoi({...result, roi_geometry: result.roi_geometry || data.roi_geometry});
+    renderResponseRoi({...result, roi_geometry: result.roi_geometry || data.roi_geometry}, !data.results?.some(item => item.map_preview));
+    window.CatalogMapPreview?.show(result.composite ? null : result.map_preview, result.scene_id);
+    const choice = choices.find(([, option]) => option === result);
+    if (choice) {
+      if (!choice[3]) sceneFootprints.setState('selected', null);
+      selectedPanel.append(details, $('preview'), $('dl'));
+      choice[2].append(selectedPanel);
+    }
   }
 
   if (!Array.isArray(data.results)) {
@@ -1973,6 +2972,7 @@ function renderS1OrbitResults(data, version) {
     $('dl').textContent = '';
     return;
   }
+  const first = data.results.reduce((best, item) => item.coverage_pct > best.coverage_pct ? item : best);
   for (const [pass, label] of [['ASCENDING', 'ASCENDING · Hướng lên'], ['DESCENDING', 'DESCENDING · Hướng xuống']]) {
     const options = data.results.filter(result => result.orbit_pass === pass);
     const group = document.createElement('details');
@@ -1989,27 +2989,79 @@ function renderS1OrbitResults(data, version) {
       const track = source?.relative_orbit;
       button.textContent = `${option.date} · ${option.composite ? `Ghép ${option.scene_count} cảnh` : option.scene_id}` +
         (track == null ? '' : ` · Quỹ đạo ${track}`) + ` · ${formatCoverage(option.coverage_pct)}`;
-      sceneFootprints.bind(row, button, option.footprint, false);
+      const bound = sceneFootprints.bind(row, button, option.footprint, false, option === first);
       button.addEventListener('click', () => select(option));
-      choices.push([button, option]);
-      if (!option.composite && source) window.SceneThumbnails?.append(row, source, option.scene_id);
+      choices.push([button, option, row, bound]);
+      if (!option.composite && source) window.SceneThumbnails?.append(row, source, option.scene_id, 'scene-row-with-thumbnail', false);
       row.appendChild(button);
       group.appendChild(row);
     }
     controls.appendChild(group);
   }
   $('meta').replaceChildren(controls, details);
-  const first = data.results.reduce((best, item) => item.coverage_pct > best.coverage_pct ? item : best);
   select(first);
+}
+
+function platformQuery() {
+  const platform = window.MatchedFrame?.platform?.();
+  return platform ? `&platform=${encodeURIComponent(platform)}` : '';
+}
+
+function s2LevelValue() {
+  return window.S2Layers?.levelRequest?.().s2_level === 'l1c' ? 'l1c' : 'l2a';
+}
+
+function s2LevelQuery() {
+  return s2LevelValue() === 'l1c' ? '&s2_level=l1c' : '';
+}
+
+let activeProviderSelection = null;
+function resetProviderPreview() {
+  activeProviderSelection = null;
+  window.CatalogMapPreview?.show(null);
+}
+function bindProviderSceneRow(row, product, label) {
+  let footprintBtn = null;
+  let thumbnail = null;
+  const displayLabel = label || product.name || product.date || 'Cảnh vệ tinh';
+  function activate(panel) {
+    if (activeProviderSelection && activeProviderSelection.row !== row) {
+      if (activeProviderSelection.panel) activeProviderSelection.panel.hidden = true;
+      activeProviderSelection.thumbnail?.setAttribute('aria-expanded', 'false');
+    }
+    activeProviderSelection = {row, panel, thumbnail};
+    if (footprintBtn && footprintBtn.getAttribute('aria-pressed') === 'false') footprintBtn.click();
+    if (!footprintBtn) window.ResultFootprints?.clearSelection?.();
+    window.CatalogMapPreview?.show(product.map_preview || null, displayLabel);
+  }
+  thumbnail = window.SceneThumbnails?.append(row, product, displayLabel, 'scene-provider-row', true, {onOpen: activate});
+  return {
+    bindFootprint(container = row) {
+      footprintBtn = window.ResultFootprints.add(container, product.footprint, false);
+      footprintBtn?.addEventListener('click', () => {
+        if (activeProviderSelection?.row !== row) {
+          if (thumbnail) thumbnail.click();
+          else activate(null);
+        } else if (product.map_preview) {
+          window.CatalogMapPreview?.show(product.map_preview, displayLabel);
+        }
+      });
+    },
+  };
+}
+function showInitialProviderPreview(products) {
+  const first = (products || []).find(p => p?.map_preview);
+  if (first) window.CatalogMapPreview?.show(first.map_preview, first.name || first.date || 'Cảnh vệ tinh');
 }
 
 async function searchS1(lon, lat) {
   const version = ++searchGeneration;
   const btn = $('btnSearch');
   btn.disabled = true; $('status').textContent = 'Đang tìm kiếm trên Copernicus catalogue…';
+  resetProviderPreview();
   try {
     const q = `/api/s1/scenes?${pointQuery(lon, lat)}` +
-      `&start_date=${$('start_date').value}&end_date=${$('end_date').value}`;
+      `&start_date=${$('start_date').value}&end_date=${$('end_date').value}${platformQuery()}`;
     const res = await fetch(q);
     if (!res.ok) {
       const err = await res.json().catch(() => ({detail: res.statusText}));
@@ -2018,30 +3070,28 @@ async function searchS1(lon, lat) {
     const data = await res.json();
     if (version !== searchGeneration) return;
     $('status').textContent = '';
-    $('s1meta').innerHTML = `Tìm thấy <b>${data.count}</b> ảnh Sentinel-1 IW GRD (mới nhất trước):`;
+    const useS3 = window.SourceChoices?.getCdseTransport('sentinel1') === 's3';
+    $('s1meta').innerHTML = `Tìm thấy <b>${data.count}</b> ảnh Sentinel-1 IW GRD (${useS3 ? 'tải qua S3 CDSE' : 'CDSE OData'}, mới nhất trước):`;
 
     const list = $('s1list');
     list.innerHTML = '';
     for (const p of data.products) {
       const div = document.createElement('div');
       div.style.cssText = 'border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;';
-      window.SceneThumbnails?.append(div, p, p.name, 'scene-provider-row');
+      const binding = bindProviderSceneRow(div, p, p.name);
       const info = document.createElement('div');
       info.innerHTML = `<b>${p.date}</b> · ${p.online ? '🟢 online' : '⚪ offline'}${p.cog ? ' · <span style="color:var(--warning);">COG</span>' : ''}<br>` +
         `<span style="color:var(--muted); font-size:11px;">${p.name.slice(0, 42)}… · ${p.size_gb.toFixed(2)} GB</span>`;
       const btns = document.createElement('div');
       btns.style.cssText = 'display:flex; gap:6px; flex-shrink:0;';
-      const a = document.createElement('a');
-      a.href = `/api/s1/download?product_id=${p.id}&filename=${encodeURIComponent(p.name + '.zip')}`;
-      a.textContent = 'ZIP nguyên sản phẩm (không cắt ROI)';
-      a.style.cssText = 'background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
-      // GRD ZIP ~1.7 GB vượt ngưỡng proxy 300MB — nút S3 tải theo chunk
-      const b = document.createElement('a');
-      b.href = `/api/s1/s3/download?product_id=${p.id}&filename=${encodeURIComponent(p.name + '.zip')}`;
-      b.textContent = 'S3 ZIP nguyên sản phẩm (không cắt ROI)';
-      b.title = 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x';
-      b.style.cssText = 'background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
-      btns.appendChild(a); btns.appendChild(b);
+      const zip = document.createElement('a');
+      zip.href = `${useS3 ? '/api/s1/s3/download' : '/api/s1/download'}?product_id=${p.id}&filename=${encodeURIComponent(p.name + '.zip')}`;
+      zip.textContent = useS3 ? 'S3 ZIP nguyên sản phẩm (không cắt ROI)' : 'ZIP nguyên sản phẩm (không cắt ROI)';
+      zip.title = useS3
+        ? 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x'
+        : 'Tải ZIP nguyên sản phẩm qua CDSE OData';
+      zip.style.cssText = 'background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
+      btns.appendChild(zip);
       // Cắt theo biên tỉnh: warp GCP → WGS84, mask polygon tỉnh
       if ($('selection_mode').value === 'province' && $('province_id').value) {
         const c = document.createElement('a');
@@ -2052,10 +3102,11 @@ async function searchS1(lon, lat) {
         btns.appendChild(c);
       }
       div.appendChild(info); div.appendChild(btns);
-      window.ResultFootprints.add(div, p.footprint);
+      binding.bindFootprint(div);
       list.appendChild(div);
     }
     $('s1result').style.display = 'block';
+    showInitialProviderPreview(data.products);
     window.ResultFootprints.fit(data.bbox);
   } catch (e) {
     if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
@@ -2071,10 +3122,13 @@ async function searchS1(lon, lat) {
 async function searchS2(lon, lat, source) {
   const version = ++searchGeneration;
   const btn = $('btnSearch');
-  btn.disabled = true; $('status').textContent = 'Đang tìm kiếm Sentinel-2 L2A…';
+  const levelCode = s2LevelValue();
+  const levelUpper = levelCode.toUpperCase();
+  btn.disabled = true; $('status').textContent = `Đang tìm kiếm Sentinel-2 ${levelUpper}…`;
+  resetProviderPreview();
   try {
     const q = `/api/s2/scenes?${pointQuery(lon, lat)}&source=${source}` +
-      `&start_date=${$('start_date').value}&end_date=${$('end_date').value}`;
+      `&start_date=${$('start_date').value}&end_date=${$('end_date').value}${platformQuery()}${s2LevelQuery()}`;
     const res = await fetch(q);
     if (!res.ok) {
       const err = await res.json().catch(() => ({detail: res.statusText}));
@@ -2083,17 +3137,20 @@ async function searchS2(lon, lat, source) {
     const data = await res.json();
     if (version !== searchGeneration) return;
     $('status').textContent = '';
+    const useS3 = source !== 'aws' && window.SourceChoices?.getCdseTransport('sentinel2') === 's3';
     const srcLabel = source === 'aws'
-      ? 'AWS STAC (COG per-band, không cần tài khoản)'
-      : 'CDSE (full archive, cần tài khoản khi tải ZIP)';
-    $('s1meta').innerHTML = `Tìm thấy <b>${data.count}</b> ảnh Sentinel-2 L2A từ ${srcLabel}:`;
+      ? 'AWS STAC (từng band, không cần tài khoản)'
+      : useS3
+        ? 'S3 CDSE (eodata, chunk 250 MB — cần khóa S3 CDSE)'
+        : 'CDSE (OData, cần tài khoản khi tải ZIP)';
+    $('s1meta').innerHTML = `Tìm thấy <b>${data.count}</b> ảnh Sentinel-2 <b>${escapeHtml((data.s2_level || levelCode).toUpperCase())}</b> từ ${srcLabel}:`;
 
     const list = $('s1list');
     list.innerHTML = '';
     for (const p of data.products) {
       const div = document.createElement('div');
       div.style.cssText = 'border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;';
-      window.SceneThumbnails?.append(div, p, p.name, 'scene-provider-row');
+      const binding = bindProviderSceneRow(div, p, p.name);
       const info = document.createElement('div');
       const cloud = p.cloud_pct != null ? ` · ☁ ${p.cloud_pct.toFixed(1)}%` : '';
       const tile = p.tile ? ` · tile ${p.tile}` : '';
@@ -2102,26 +3159,26 @@ async function searchS2(lon, lat, source) {
       info.innerHTML = `<b>${p.date}</b>${tile}${cloud}${p.cog ? ' · <span style="color:var(--warning);">COG</span>' : ''}<br>` +
         `<span style="color:var(--muted); font-size:11px;">${p.name.slice(0, 48)}…${size}${bands}</span>`;
       if (source === 'aws') {
-        // AWS: tải GeoTIFF ĐA LỚP (B02/B03/B04/B08/SCL) qua server —
-        // server đọc COG windowed rồi merge; tên file gồm tile + date +
+        // AWS: tải GeoTIFF ĐA LỚP qua server —
+        // server đọc từng band windowed rồi merge; tên file gồm tile + date +
         // ID item nên không bao giờ trùng giữa các ảnh.
         const a = document.createElement('a');
         const dlLon = $('lon').value || map.getCenter().lng;
         const dlLat = $('lat').value || map.getCenter().lat;
         a.href = `/api/s2/aws/download?product_id=${encodeURIComponent(p.id)}` +
           `&lon=${dlLon}&lat=${dlLat}&radius_m=${parseFloat($('radius_m').value) || 2000}` +
-          `&rotation_deg=${rotationValue() ?? 0}`;
+          `&rotation_deg=${rotationValue() ?? 0}${s2LevelQuery()}`;
         a.textContent = 'Tải GeoTIFF (all bands)';
         a.style.cssText = 'flex-shrink:0; background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
         div.appendChild(info); div.appendChild(a);
       } else {
-        // CDSE: 2 lựa chọn — ZIP nguyên vẹn (bị proxy chặn > 300 MB) hoặc
-        // tải từng band JP2 qua Nodes API (~100 MB/file) rồi server ghép
-        // thành GeoTIFF đa lớp như đường AWS.
-        const a = document.createElement('a');
-        a.href = `/api/s2/download?product_id=${p.id}&filename=${encodeURIComponent(p.name + '.zip')}`;
-        a.textContent = 'ZIP nguyên sản phẩm (không cắt ROI)';
-        a.style.cssText = 'flex-shrink:0; background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
+        const zip = document.createElement('a');
+        zip.href = `${useS3 ? '/api/s2/s3/download' : '/api/s2/download'}?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
+        zip.textContent = useS3 ? 'S3 ZIP nguyên sản phẩm (không cắt ROI)' : 'ZIP nguyên sản phẩm (không cắt ROI)';
+        zip.title = useS3
+          ? 'Tải ZIP đầy đủ qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB'
+          : 'Tải ZIP nguyên sản phẩm qua CDSE OData';
+        zip.style.cssText = 'flex-shrink:0; background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
         const b = document.createElement('a');
         const dlLon = $('lon').value || map.getCenter().lng;
         const dlLat = $('lat').value || map.getCenter().lat;
@@ -2131,22 +3188,16 @@ async function searchS2(lon, lat, source) {
         b.textContent = 'Tải GeoTIFF (bands)';
         b.title = 'Tải B02,B03,B04,B08 từ CDSE ZIP theo từng file (lọt dưới ngưỡng proxy 300 MB)';
         b.style.cssText = 'flex-shrink:0; background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
-        // ZIP .SAFE ~1 GB bị endpoint /$value chặn qua proxy — nút S3 tải
-        // từng object trên S3 eodata theo chunk 250 MB rồi ghép thành 1 ZIP
-        const c = document.createElement('a');
-        c.href = `/api/s2/s3/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-        c.textContent = 'S3 ZIP nguyên sản phẩm (không cắt ROI)';
-        c.title = 'Tải ZIP đầy đủ qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB';
-        c.style.cssText = 'flex-shrink:0; background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
         const btns = document.createElement('div');
         btns.style.cssText = 'display:flex; gap:6px; flex-shrink:0;';
-        btns.appendChild(a); btns.appendChild(b); btns.appendChild(c);
+        btns.appendChild(zip); btns.appendChild(b);
         div.appendChild(info); div.appendChild(btns);
       }
-      window.ResultFootprints.add(div, p.footprint);
+      binding.bindFootprint(div);
       list.appendChild(div);
     }
     $('s1result').style.display = 'block';
+    showInitialProviderPreview(data.products);
     window.ResultFootprints.fit(data.bbox);
   } catch (e) {
     if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
@@ -2167,12 +3218,16 @@ function provinceSceneDownloadLink(p, dataset) {
     // Chế độ tỉnh: window = giao (tile ∩ bbox tỉnh) — tile kề vẫn tải
     // đúng phần phủ tỉnh, không phụ thuộc điểm chọn.
     a.href = `/api/s2/aws/download?product_id=${encodeURIComponent(p.id)}` +
-      `&province_id=${encodeURIComponent(provinceId)}`;
+      `&province_id=${encodeURIComponent(provinceId)}${s2LevelQuery()}`;
     a.textContent = 'Tải GeoTIFF';
     a.style.background = 'var(--accent)';
   } else if (dataset === 's2' || dataset === 's3') {
-    a.href = `/api/s2/download?product_id=${p.id}&filename=${encodeURIComponent(p.name + '.zip')}`;
-    a.textContent = 'ZIP nguyên sản phẩm (không cắt ROI)';
+    const useS3 = window.SourceChoices?.getCdseTransport(dataset === 's2' ? 'sentinel2' : 's3') === 's3';
+    a.href = `${useS3 ? '/api/s2/s3/download' : '/api/s2/download'}?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
+    a.textContent = useS3 ? 'S3 ZIP nguyên sản phẩm (không cắt ROI)' : 'ZIP nguyên sản phẩm (không cắt ROI)';
+    a.title = useS3
+      ? 'Tải ZIP đầy đủ qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB'
+      : 'Tải ZIP nguyên sản phẩm qua CDSE OData';
     a.style.background = 'var(--accent)';
     if (dataset === 's2') {
       // Thêm nút tải band qua Nodes API cho S2 CDSE ở chế độ tỉnh
@@ -2182,47 +3237,31 @@ function provinceSceneDownloadLink(p, dataset) {
       b.textContent = 'Bands';
       b.title = 'Tải B02,B03,B04,B08 từ CDSE ZIP theo từng file (tile ∩ tỉnh), ghép GeoTIFF';
       b.style.background = 'var(--accent)';
-      // ZIP đầy đủ qua S3 eodata — lọt ngưỡng proxy 300MB
-      const c = document.createElement('a');
-      c.href = `/api/s2/s3/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-      c.textContent = 'S3 ZIP nguyên sản phẩm (không cắt ROI)';
-      c.title = 'Tải ZIP đầy đủ qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB';
-      c.style.background = 'var(--accent)';
       const wrap = document.createElement('div');
       wrap.style.cssText = 'display:flex; gap:6px; flex-shrink:0;';
-      wrap.appendChild(a); wrap.appendChild(b); wrap.appendChild(c);
+      wrap.appendChild(a); wrap.appendChild(b);
       wrap.querySelectorAll('a').forEach(el => {
         el.style.cssText += ';color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
       });
       return wrap;
     }
-  } else if (dataset === 's1slc') {
-    a.href = `/api/s1/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-    a.textContent = 'SLC ZIP nguyên sản phẩm (không cắt ROI)';
+  } else if (dataset === 's1slc' || dataset === 's1ocn') {
+    const useS3 = window.SourceChoices?.getCdseTransport('sentinel1') === 's3';
+    const label = dataset === 's1ocn' ? 'OCN' : 'SLC';
+    a.href = `${useS3 ? '/api/s1/s3/download' : '/api/s1/download'}?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
+    a.textContent = useS3 ? `S3 ${label} ZIP nguyên sản phẩm` : `${label} ZIP nguyên sản phẩm (không cắt ROI)`;
+    a.title = useS3
+      ? 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x'
+      : `Tải ${label} ZIP nguyên sản phẩm qua CDSE OData`;
     a.style.background = 'var(--accent)';
-    // SLC ZIP ~7.5 GB bị gateway treo — thêm nút tải qua S3 (chunk 250MB)
-    const b = document.createElement('a');
-    b.href = `/api/s1/s3/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-    b.textContent = 'S3 ZIP nguyên sản phẩm (không cắt ROI)';
-    b.title = 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x';
-    b.style.background = 'var(--accent)';
-    const wrap = document.createElement('div');
-    wrap.style.cssText = 'display:flex; gap:6px; flex-shrink:0;';
-    wrap.appendChild(a); wrap.appendChild(b);
-    wrap.querySelectorAll('a').forEach(el => {
-      el.style.cssText += ';color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
-    });
-    return wrap;
   } else {
-    a.href = `/api/s1/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-    a.textContent = 'ZIP nguyên sản phẩm (không cắt ROI)';
+    const useS3 = window.SourceChoices?.getCdseTransport('sentinel1') === 's3';
+    a.href = `${useS3 ? '/api/s1/s3/download' : '/api/s1/download'}?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
+    a.textContent = useS3 ? 'S3 ZIP nguyên sản phẩm (không cắt ROI)' : 'ZIP nguyên sản phẩm (không cắt ROI)';
+    a.title = useS3
+      ? 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x'
+      : 'Tải ZIP nguyên sản phẩm qua CDSE OData';
     a.style.background = 'var(--accent)';
-    // GRD ZIP ~1.7 GB cũng vượt ngưỡng proxy — thêm nút S3
-    const b = document.createElement('a');
-    b.href = `/api/s1/s3/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-    b.textContent = 'S3 ZIP nguyên sản phẩm (không cắt ROI)';
-    b.title = 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x';
-    b.style.background = 'var(--accent)';
     // Cắt theo biên tỉnh: tải measurement VV/VH từ S3, warp GCP → WGS84,
     // mosaic sub-swath, mask polygon tỉnh → GeoTIFF gọn nhẹ
     const c = document.createElement('a');
@@ -2240,7 +3279,7 @@ function provinceSceneDownloadLink(p, dataset) {
     chk.title = 'Chọn cảnh này để ghép mosaic nhiều cảnh thành 1 file tỉnh';
     chk.style.cssText = 'width:16px; height:16px; accent-color:var(--accent); cursor:pointer; flex-shrink:0;';
     wrap.appendChild(chk);
-    wrap.appendChild(a); wrap.appendChild(b); wrap.appendChild(c);
+    wrap.appendChild(a); wrap.appendChild(c);
     wrap.querySelectorAll('a').forEach(el => {
       el.style.cssText += ';color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
     });
@@ -2255,10 +3294,12 @@ async function searchProvinceScenes(dataset) {
   const btn = $('btnSearch');
   const provinceId = $('province_id').value;
   btn.disabled = true; $('status').textContent = 'Đang quét mọi scene phủ tỉnh…';
+  resetProviderPreview();
   try {
     const q = `/api/province/scenes?province_id=${encodeURIComponent(provinceId)}` +
       `&dataset=${dataset}&start_date=${$('start_date').value}&end_date=${$('end_date').value}` +
-      (dataset === 's3' ? `&product_type=${$('s3_product_type').value}` : '');
+      (dataset === 's3' ? `&product_type=${$('s3_product_type').value}` : '') +
+      (['s2', 's2aws'].includes(dataset) ? s2LevelQuery() : '') + platformQuery();
     const res = await fetch(q);
     if (!res.ok) {
       const err = await res.json().catch(() => ({detail: res.statusText}));
@@ -2291,14 +3332,10 @@ async function searchProvinceScenes(dataset) {
         const dateMin = data.date_range[0], dateMax = data.date_range[1];
         $('status').textContent = 'Đang ghép mosaic tỉnh (đọc COG từng tile qua AWS) — có thể mất vài phút…';
         const url = `/api/s2/aws/province-mosaic?province_id=${encodeURIComponent(provinceId)}` +
-          `&start_date=${encodeURIComponent(dateMin)}&end_date=${encodeURIComponent(dateMax)}`;
+          `&start_date=${encodeURIComponent(dateMin)}&end_date=${encodeURIComponent(dateMax)}${s2LevelQuery()}`;
         window.TaskCenter.download(url);
       });
-      const hint = document.createElement('div');
-      hint.style.cssText = 'color:var(--muted); font-size:11px; margin-top:6px;';
-      hint.textContent = 'Tương tự option Sentinel-2 SR (mosaic) của GEE: mỗi tile 1 scene trong nhất, cắt đúng biên tỉnh, miễn phí qua AWS.';
       mbox.appendChild(mbtn);
-      mbox.appendChild(hint);
       list.appendChild(mbox);
     }
     for (const g of data.groups) {
@@ -2318,7 +3355,7 @@ async function searchProvinceScenes(dataset) {
       for (const p of g.scenes) {
         const div = document.createElement('div');
         div.style.cssText = 'border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;';
-        window.SceneThumbnails?.append(div, p, p.name, 'scene-provider-row');
+        const binding = bindProviderSceneRow(div, p, p.name);
         const info = document.createElement('div');
         const cloud = p.cloud_pct != null ? ` · ☁ ${p.cloud_pct.toFixed(1)}%` : '';
         const size = p.size_gb != null ? ` · ${p.size_gb.toFixed(2)} GB` : '';
@@ -2326,7 +3363,7 @@ async function searchProvinceScenes(dataset) {
           `<span style="color:var(--muted); font-size:11px;">${escapeHtml(p.name.slice(0, 48))}…${size}</span>`;
         div.appendChild(info);
         div.appendChild(provinceSceneDownloadLink(p, dataset));
-        window.ResultFootprints.add(div, p.footprint);
+        binding.bindFootprint(div);
         inner.appendChild(div);
       }
       head.addEventListener('click', () => {
@@ -2361,6 +3398,7 @@ async function searchProvinceScenes(dataset) {
       list.appendChild(box);
     }
     $('s1result').style.display = 'block';
+    showInitialProviderPreview(data.groups.flatMap(g => g.scenes || []));
     window.ResultFootprints.fit(data.bbox);
   } catch (e) {
     if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
@@ -2373,10 +3411,11 @@ async function searchS3(lon, lat) {
   const version = ++searchGeneration;
   const btn = $('btnSearch');
   btn.disabled = true; $('status').textContent = 'Đang tìm kiếm Sentinel-3 trên CDSE…';
+  resetProviderPreview();
   try {
     const q = `/api/s3/scenes?${pointQuery(lon, lat)}` +
       `&start_date=${$('start_date').value}&end_date=${$('end_date').value}` +
-      `&product_type=${$('s3_product_type').value}`;
+      `&product_type=${$('s3_product_type').value}${platformQuery()}`;
     const res = await fetch(q);
     if (!res.ok) {
       const err = await res.json().catch(() => ({detail: res.statusText}));
@@ -2385,26 +3424,31 @@ async function searchS3(lon, lat) {
     const data = await res.json();
     if (version !== searchGeneration) return;
     $('status').textContent = '';
-    $('s1meta').innerHTML = `Tìm thấy <b>${data.count}</b> ảnh Sentinel-3 <b>${data.product_type}</b> (mới nhất trước):`;
+    const useS3 = window.SourceChoices?.getCdseTransport('s3') === 's3';
+    $('s1meta').innerHTML = `Tìm thấy <b>${data.count}</b> ảnh Sentinel-3 <b>${data.product_type}</b> (${useS3 ? 'tải qua S3 CDSE' : 'CDSE OData'}, mới nhất trước):`;
 
     const list = $('s1list');
     list.innerHTML = '';
     for (const p of data.products) {
       const div = document.createElement('div');
       div.style.cssText = 'border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;';
-      window.SceneThumbnails?.append(div, p, p.name, 'scene-provider-row');
+      const binding = bindProviderSceneRow(div, p, p.name);
       const info = document.createElement('div');
       info.innerHTML = `<b>${p.date}</b> · ${p.online ? '🟢 online' : '⚪ offline'}${p.cog ? ' · <span style="color:var(--warning);">COG</span>' : ''}<br>` +
         `<span style="color:var(--muted); font-size:11px;">${p.name.slice(0, 48)}… · ${p.size_gb.toFixed(2)} GB</span>`;
       const a = document.createElement('a');
-      a.href = `/api/s2/download?product_id=${p.id}&filename=${encodeURIComponent(p.name + '.zip')}`;
-      a.textContent = 'ZIP nguyên sản phẩm (không cắt ROI)';
+      a.href = `${useS3 ? '/api/s2/s3/download' : '/api/s2/download'}?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
+      a.textContent = useS3 ? 'S3 ZIP nguyên sản phẩm (không cắt ROI)' : 'ZIP nguyên sản phẩm (không cắt ROI)';
+      a.title = useS3
+        ? 'Tải ZIP đầy đủ qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB'
+        : 'Tải ZIP nguyên sản phẩm qua CDSE OData';
       a.style.cssText = 'flex-shrink:0; background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
       div.appendChild(info); div.appendChild(a);
-      window.ResultFootprints.add(div, p.footprint);
+      binding.bindFootprint(div);
       list.appendChild(div);
     }
     $('s1result').style.display = 'block';
+    showInitialProviderPreview(data.products);
     window.ResultFootprints.fit(data.bbox);
   } catch (e) {
     if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
@@ -2424,19 +3468,17 @@ function escapeHtml(value) {
 }
 
 function slcDownloadLink(p) {
+  const useS3 = window.SourceChoices?.getCdseTransport('sentinel1') === 's3';
   const wrap = document.createElement('div');
   wrap.style.cssText = 'display:flex; gap:6px; flex-shrink:0;';
-  const a = document.createElement('a');
-  a.href = `/api/s1/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-  a.textContent = 'SLC ZIP nguyên sản phẩm (không cắt ROI)';
-  a.style.cssText = 'background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
-  // ZIP SLC ~7.5 GB bị gateway treo — nút S3 tải theo chunk 250MB
-  const b = document.createElement('a');
-  b.href = `/api/s1/s3/download?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
-  b.textContent = 'S3 ZIP nguyên sản phẩm (không cắt ROI)';
-  b.title = 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x';
-  b.style.cssText = 'background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
-  wrap.appendChild(a); wrap.appendChild(b);
+  const link = document.createElement('a');
+  link.href = `${useS3 ? '/api/s1/s3/download' : '/api/s1/download'}?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
+  link.textContent = useS3 ? 'S3 ZIP nguyên sản phẩm (không cắt ROI)' : 'SLC ZIP nguyên sản phẩm (không cắt ROI)';
+  link.title = useS3
+    ? 'Tải qua S3 eodata theo chunk 250MB — vượt giới hạn proxy 300MB, nhanh hơn ~8x'
+    : 'Tải SLC ZIP nguyên sản phẩm qua CDSE OData';
+  link.style.cssText = 'background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
+  wrap.appendChild(link);
   return wrap;
 }
 
@@ -2449,13 +3491,133 @@ function slcMetaText(p) {
   return parts.length ? ' · ' + parts.join(' · ') : '';
 }
 
+async function searchS1Raw(lon, lat, provinceId) {
+  const version = ++searchGeneration;
+  const btn = $('btnSearch');
+  btn.disabled = true;
+  $('status').textContent = 'Đang tìm Sentinel-1 IW RAW trên CDSE…';
+  resetProviderPreview();
+  try {
+    const params = new URLSearchParams(provinceId
+      ? {province_id: provinceId, dataset: 's1raw'}
+      : {lon, lat, radius_m: Number($('radius_m').value) || 2000, rotation_deg: rotationValue() ?? 0});
+    params.set('start_date', $('start_date').value);
+    params.set('end_date', $('end_date').value);
+    const platform = window.MatchedFrame?.platform?.();
+    if (platform) params.set('platform', platform);
+    const endpoint = provinceId ? '/api/province/scenes' : '/api/s1/raw/scenes';
+    const res = await fetch(`${endpoint}?${params}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(formatError(data) || 'Không thể tìm cảnh RAW.');
+    if (version !== searchGeneration) return;
+
+    const products = provinceId ? data.groups.flatMap(group => group.scenes) : data.products;
+    $('status').textContent = products.length ? '' : 'Không tìm thấy cảnh Sentinel-1 IW RAW trong vùng và khoảng ngày đã chọn.';
+    if (!products.length) return;
+    $('s1meta').textContent = `${products.length} cảnh Sentinel-1 IW RAW Level-0. Tải ZIP nguyên cảnh qua CDSE S3.`;
+    const list = $('s1list');
+    list.replaceChildren();
+    for (const [direction, label] of [
+      ['ASCENDING', 'Quỹ đạo lên (Ascending)'],
+      ['DESCENDING', 'Quỹ đạo xuống (Descending)'],
+      [null, 'Chưa rõ hướng quỹ đạo']
+    ]) {
+      const scenes = products.filter(p => (['ASCENDING', 'DESCENDING'].includes(p.orbit_direction) ? p.orbit_direction : null) === direction);
+      if (!scenes.length) continue;
+      const heading = document.createElement('h3');
+      heading.textContent = `${label} · ${scenes.length} cảnh`;
+      list.appendChild(heading);
+      for (const p of scenes) {
+        const row = document.createElement('div');
+        row.style.cssText = 'border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;';
+        const binding = bindProviderSceneRow(row, p, p.name);
+        const info = document.createElement('div');
+        info.style.overflowWrap = 'anywhere';
+        const details = document.createElement('b');
+        details.textContent = `${p.timestamp ? p.timestamp.slice(0, 19).replace('T', ' ') + ' UTC' : p.date || 'Chưa rõ ngày'} · ${p.size_gb.toFixed(2)} GB${p.polarization ? ' · ' + p.polarization : ''}`;
+        const name = document.createElement('div');
+        name.textContent = p.name;
+        info.append(details, name);
+        const link = document.createElement('a');
+        const query = new URLSearchParams({product_id: p.id, filename: p.name + '.zip'});
+        link.href = `/api/s1/s3/download?${query}`;
+        link.textContent = 'Tải RAW ZIP';
+        link.setAttribute('aria-label', `Tải RAW ZIP ${p.name}`);
+        link.style.cssText = 'background:var(--accent); color:var(--on-accent); text-decoration:none; padding:10px; border-radius:6px; font-weight:600;';
+        row.append(info, link);
+        binding.bindFootprint(row);
+        list.appendChild(row);
+      }
+    }
+    $('s1result').style.display = 'block';
+    showInitialProviderPreview(products);
+    window.ResultFootprints.fit();
+  } catch (e) {
+    if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
+  } finally {
+    if (version === searchGeneration) btn.disabled = false;
+  }
+}
+
+async function searchS1Ocn(lon, lat) {
+  const version = ++searchGeneration;
+  const btn = $('btnSearch');
+  btn.disabled = true; $('status').textContent = 'Đang tìm sản phẩm Sentinel-1 Level-2 OCN trên CDSE…';
+  resetProviderPreview();
+  try {
+    const q = `/api/s1/ocn/scenes?${pointQuery(lon, lat)}` +
+      `&start_date=${$('start_date').value}&end_date=${$('end_date').value}${platformQuery()}`;
+    const res = await fetch(q);
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({detail: res.statusText}));
+      throw new Error(formatError(err) || 'Search failed');
+    }
+    const data = await res.json();
+    if (version !== searchGeneration) return;
+    $('status').textContent = '';
+    const useS3 = window.SourceChoices?.getCdseTransport('sentinel1') === 's3';
+    $('s1meta').innerHTML = `Tìm thấy <b>${data.count}</b> sản phẩm Sentinel-1 Level-2 <b>OCN</b> (${useS3 ? 'tải qua S3 CDSE' : 'CDSE OData'}, mới nhất trước) — dữ liệu gió, sóng và vận tốc dòng chảy bề mặt biển.`;
+
+    const list = $('s1list');
+    list.innerHTML = '';
+    for (const p of data.products) {
+      const div = document.createElement('div');
+      div.style.cssText = 'border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;';
+      const binding = bindProviderSceneRow(div, p, p.name);
+      const info = document.createElement('div');
+      const sizeText = p.size_gb >= 1 ? `${p.size_gb.toFixed(2)} GB` : `${Math.round(p.size_gb * 1000)} MB`;
+      info.innerHTML = `<b>${escapeHtml(p.timestamp ? p.timestamp.replace('T', ' ').slice(0, 19) + ' UTC' : p.date)}</b>` +
+        ` · ${p.online ? '🟢 online' : '⚪ offline'}${escapeHtml(slcMetaText(p))}<br>` +
+        `<span style="color:var(--muted); font-size:11px;">${escapeHtml(p.name.slice(0, 48))}… · ${sizeText}</span>`;
+      const a = document.createElement('a');
+      a.href = `${useS3 ? '/api/s1/s3/download' : '/api/s1/download'}?product_id=${encodeURIComponent(p.id)}&filename=${encodeURIComponent(p.name + '.zip')}`;
+      a.textContent = useS3 ? 'S3 OCN ZIP' : 'OCN ZIP';
+      a.title = useS3
+        ? 'Tải sản phẩm Level-2 OCN qua S3 eodata theo chunk 250MB'
+        : 'Tải sản phẩm Level-2 OCN qua CDSE OData';
+      a.style.cssText = 'flex-shrink:0; background:var(--accent); color:var(--on-accent); text-decoration:none; padding:6px 10px; border-radius:6px; font-weight:600;';
+      div.appendChild(info); div.appendChild(a);
+      binding.bindFootprint(div);
+      list.appendChild(div);
+    }
+    $('s1result').style.display = 'block';
+    showInitialProviderPreview(data.products);
+    window.ResultFootprints.fit(data.bbox);
+  } catch (e) {
+    if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
+  } finally {
+    if (version === searchGeneration) btn.disabled = false;
+  }
+}
+
 async function searchS1Slc(lon, lat) {
   const version = ++searchGeneration;
   const btn = $('btnSearch');
   btn.disabled = true; $('status').textContent = 'Đang tìm SLC trên Copernicus catalogue…';
+  resetProviderPreview();
   try {
     const q = `/api/s1/slc/scenes?${pointQuery(lon, lat)}` +
-      `&start_date=${$('start_date').value}&end_date=${$('end_date').value}`;
+      `&start_date=${$('start_date').value}&end_date=${$('end_date').value}${platformQuery()}`;
     const res = await fetch(q);
     if (!res.ok) {
       const err = await res.json().catch(() => ({detail: res.statusText}));
@@ -2472,17 +3634,18 @@ async function searchS1Slc(lon, lat) {
     for (const p of data.products) {
       const div = document.createElement('div');
       div.style.cssText = 'border:1px solid var(--line); border-radius:8px; padding:8px; display:flex; justify-content:space-between; align-items:center; gap:8px;';
-      window.SceneThumbnails?.append(div, p, p.name, 'scene-provider-row');
+      const binding = bindProviderSceneRow(div, p, p.name);
       const info = document.createElement('div');
       info.innerHTML = `<b>${escapeHtml(p.timestamp ? p.timestamp.replace('T', ' ').slice(0, 19) + ' UTC' : p.date)}</b>` +
         ` · ${p.online ? '🟢 online' : '⚪ offline'}${escapeHtml(slcMetaText(p))}<br>` +
         `<span style="color:var(--muted); font-size:11px;">${escapeHtml(p.name.slice(0, 48))}… · ${p.size_gb.toFixed(2)} GB</span>`;
       div.appendChild(info);
       div.appendChild(slcDownloadLink(p));
-      window.ResultFootprints.add(div, p.footprint);
+      binding.bindFootprint(div);
       list.appendChild(div);
     }
     $('s1result').style.display = 'block';
+    showInitialProviderPreview(data.products);
     window.ResultFootprints.fit(data.bbox);
   } catch (e) {
     if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
@@ -2495,12 +3658,13 @@ async function searchS1Pairs(lon, lat) {
   const version = ++searchGeneration;
   const btn = $('btnSearch');
   btn.disabled = true; $('status').textContent = 'Đang tìm cặp SLC cho InSAR…';
+  resetProviderPreview();
   try {
     const minDays = parseFloat($('min_days').value) || 6;
     const maxDays = parseFloat($('max_days').value) || 48;
     const q = `/api/s1/pairs?${pointQuery(lon, lat)}` +
       `&start_date=${$('start_date').value}&end_date=${$('end_date').value}` +
-      `&min_days=${minDays}&max_days=${maxDays}`;
+      `&min_days=${minDays}&max_days=${maxDays}${platformQuery()}`;
     const res = await fetch(q);
     if (!res.ok) {
       const err = await res.json().catch(() => ({detail: res.statusText}));
@@ -2528,14 +3692,14 @@ async function searchS1Pairs(lon, lat) {
         const p = pair[role];
         const row = document.createElement('div');
         row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0;';
-        window.SceneThumbnails?.append(row, p, p.name, 'scene-provider-row');
+        const binding = bindProviderSceneRow(row, p, p.name);
         const info = document.createElement('div');
         info.innerHTML = `<b>${escapeHtml(role === 'master' ? 'Master' : 'Secondary')}</b> — ` +
           `${escapeHtml(p.timestamp ? p.timestamp.replace('T', ' ').slice(0, 19) + ' UTC' : p.date)}<br>` +
           `<span style="color:var(--muted); font-size:11px;">${escapeHtml(p.name.slice(0, 48))}… · ${p.size_gb.toFixed(2)} GB</span>`;
         row.appendChild(info);
         row.appendChild(slcDownloadLink(p));
-        window.ResultFootprints.add(row, p.footprint);
+        binding.bindFootprint(row);
         div.appendChild(row);
       }
 
@@ -2546,6 +3710,7 @@ async function searchS1Pairs(lon, lat) {
       list.appendChild(div);
     }
     $('s1result').style.display = 'block';
+    showInitialProviderPreview(data.pairs.flatMap(pair => [pair.master, pair.secondary]));
     window.ResultFootprints.fit(data.bbox);
   } catch (e) {
     if (version === searchGeneration) $('status').textContent = 'Lỗi: ' + e.message;
@@ -2554,17 +3719,22 @@ async function searchS1Pairs(lon, lat) {
   }
 }
 </script>
-<script src="/s5p.js?v=scene-thumbnails-4"></script>
-<script src="/umbra.js?v=2"></script>
+<script src="/s5p.js?v=roi-inline-20261202"></script>
+<script src="/umbra.js?v=4"></script>
 <script src="/esri.js?v=rectangle-1"></script>
 <script src="/download-jobs.js?v=1"></script>
-<script src="/workspace.js?v=workspace-layout-2"></script>
-<script src="/task-center.js?v=8"></script>
-<script src="/matched-frame.js?v=task-center-2"></script>
-<script src="/scene-inventory.js?v=1"></script>
-<script src="/vector-layers.js?v=2"></script>
-<script src="/vector-search.js?v=4"></script>
-<script src="/timeseries-batches.js?v=1"></script>
+<script src="/workspace.js?v=roi-area-1"></script>
+<script src="/task-center.js?v=10"></script>
+<script src="/matched-frame.js?v=roi-area-1"></script>
+<script src="/scene-inventory.js?v=4"></script>
+<script src="/vector-layers.js?v=3"></script>
+<script src="/vector-search.js?v=7"></script>
+<script src="/roi-export.js?v=1"></script>
+<script src="/workspace-map-tools.js?v=roi-tools-3"></script>
+<script src="/source-choices.js?v=4"></script>
+<script src="/workspace-tasking.js?v=skyfi-area-1"></script>
+<script src="/workspace-analytics.js?v=skyfi-analytics-5"></script>
+<script src="/timeseries-batches.js?v=2"></script>
 <script src="/provider-warning.js?v=1"></script>
 <script>
 $('time_series_yearly').addEventListener('change', updateTimeSeriesVisibility);

@@ -422,11 +422,18 @@ test('pagination retains cross-page selection and always uses the search snapsho
   await f.upload();await f.search();await f.select(0);await f.el('mfNext').fire('click');assert.equal(f.requests.at(-1).url,`${API}/searches/search-pages?offset=50&limit=50`);
   await f.select(0);await f.preflight();assert.deepEqual(plain(f.requests.at(-1).body.scene_tokens),['scene-0','scene-50']);assert.match(f.el('mfPage').textContent,/51–51 \/ 51/);
 });
-test('preview is lazy, same-origin, accessible, and failures never erase search selection', async () => {
-  const f=fixture();await f.upload();await f.search();await f.select(0);
+test('selecting a frame scene opens its preview and places download controls directly beneath it', async () => {
+  const f=fixture();await f.upload();await f.search();
   const card=f.el('mfSceneRows').children[0],button=card.children.at(-2),preview=card.children.at(-1);
-  assert.equal(preview.children.length,0);await button.fire('click');const image=preview.children[0];assert.match(image.alt,/Sentinel-2A.*2026-10-01/);assert.match(image.src,/\/preview$/);assert.equal(button.attributes['aria-expanded'],'true');
+  assert.equal(preview.children.length,0);await f.select(0);
+  assert.equal(preview.hidden,false);
+  assert.ok(preview.children.includes(f.el('mfSelectionActions')));
+  assert.ok(preview.children.includes(f.el('mfConfirmation')));
+  const image=preview.children[0];assert.match(image.alt,/Sentinel-2A.*2026-10-01/);assert.match(image.src,/\/preview$/);assert.equal(button.attributes['aria-expanded'],'true');
   await image.fire('error');assert.match(preview.textContent,/không khả dụng/);assert.match(f.el('mfSelected').textContent,/1 \/ 10/);assert.equal(f.el('mfSearchResults').hidden,false);
+  await f.select(1);
+  assert.ok(f.el('mfSceneRows').children[1].children.at(-1).children.includes(f.el('mfSelectionActions')));
+  assert.ok(!preview.children.includes(f.el('mfSelectionActions')));
 });
 test('preflight requires explicit acknowledgement and submits only the returned digest, then polls independently of edits', async () => {
   const f=fixture();await f.upload();await f.search();await f.select(0);await f.preflight();
@@ -481,7 +488,7 @@ test('workspace integration observes matched results and keeps scripts, labels, 
   assert.match(workspace,/move\(get\('workspaceResultContent'\), resultIds\)/);
   assert.match(workspace,/const resultNodes = resultIds\.map\(get\)/);
   assert.match(workspace,/resultNodes\.forEach\(node => observer\.observe\(node/);
-  assert.match(workspace,/window.SatelliteWorkspace = Object.freeze\(\{showView, hasResults\}\)/);
+  assert.match(workspace,/window.SatelliteWorkspace = Object.freeze\(\{\s*showView,\s*hasResults\b/);
   assert.ok(html.indexOf('src="/matched-frame.js') > html.indexOf('src="/workspace.js'));
   for(const id of ['mfFile','mfGridMode','mfResolution','mfBands','mfPolarization','mfSort','mfReferenceDate','mfCloud','mfCloudMin','mfMinCoverage','mfMergeScenes','mfResultMode','mfOrbitPass','mfRelativeOrbit','mfPlatform','mfReferencePass','mfReferenceOrbit','mfAcknowledge']) assert.match(html,new RegExp(`<label for="${id}"`));
   assert.match(html,/N\/A không phải 0%/);assert.match(html,/SCL 0% không bảo đảm/);assert.match(css,/#matchedFrameResults/);assert.match(css,/var\(--danger\)/);assert.match(css,/@media\(max-width:760px\)/);
