@@ -2,7 +2,6 @@
 import asyncio
 from email.message import Message
 from functools import partial
-import json
 import logging
 import os
 import re
@@ -13,15 +12,18 @@ from uuid import uuid4
 
 from fastapi import HTTPException, Query
 from fastapi.responses import JSONResponse
-from anyio import from_thread, to_thread
+from anyio import CancelScope, from_thread, to_thread
 
 from .export_resources import CURRENT_SCENE, RESOURCES, SceneExport, TransferCancelled
+from .scene_delivery import remove_delivery
+from .zip_queue import ZipQueue
+from .task_history import ACTIVE, TaskHistory
 from .timeseries import BusyError
+from .umbra_transfer import download_attempt
 
 
-ACTIVE = {'queued', 'running', 'cancelling', 'pausing'}
 SCENE_PATH = re.compile(r'/api/scene-catalog/[^/]+/download/[^/]+')
-UMBRA_PATH = re.compile(r'/api/umbra/search/[^/]+/scenes/[^/]+/download')
+UMBRA_PATH = re.compile(r'/api/(?:umbra|iceye)/search/[^/]+/scenes/[^/]+/download')
 logger = logging.getLogger(__name__)
 
 
@@ -33,7 +35,7 @@ DOWNLOAD_PATH = re.compile(
     r'|s1/crop(?:-mosaic)?|s2/aws/province-mosaic'
     r'|scene-catalog/[^/]+/download/[^/]+|scene-inventory/[^/]+/csv'
     r'|s5p/search/[^/]+/scenes/[^/]+/download'
-    r'|umbra/search/[^/]+/scenes/[^/]+/download'
+    r'|(?:umbra|iceye)/search/[^/]+/scenes/[^/]+/download'
     r'|(?:timeseries|esri|matched-frame)/jobs/[^/]+/download'
     r'|matched-frame/jobs/[^/]+/files/[^/]+|download-jobs/[^/]+/file'
     r'|timeseries/batches/[^/]+/years/[^/]+/(?:download|csv))'
@@ -42,6 +44,7 @@ DOWNLOAD_PATH = re.compile(
 
 class DownloadTransfers:
     def __init__(self):
+        self.zip_queue = ZipQueue()
         self.items = {}
         self.stops = {}
         self.cancelled_umbra = {}
@@ -51,6 +54,11 @@ class DownloadTransfers:
         with self.lock:
             return [item.copy() for item in self.items.values()]
 
+    def status(self, job_id):
+        with self.lock:
+            item = self.items.get(job_id)
+            return item['status'] if item is not None else None
+
     def start(self, path, query):
         job_id = uuid4().hex
         stopped = asyncio.Event()
@@ -58,10 +66,8 @@ class DownloadTransfers:
         params = parse_qs(query.decode('utf-8', errors='replace'))
         name = next((params[key][0] for key in ('filename', 'scene_ids', 'product_id', 'product_ids')
                      if params.get(key)), None)
-        attempt = None
-        if UMBRA_PATH.fullmatch(path):
-            token = params.get('attempt', [''])[0]
-            attempt = (path, token if re.fullmatch(r'[a-f0-9]{32}', token) else '')
+        token = download_attempt(query) if UMBRA_PATH.fullmatch(path) else None
+        attempt = (path, token) if token is not None else None
         with self.lock:
             if attempt is not None and self.cancelled_umbra.get(attempt, 0) > time():
                 raise TransferCancelled
@@ -135,10 +141,16 @@ class DownloadTransferMiddleware:
         self.app = app
         self.transfers = transfers
         self.slot = asyncio.Lock()
+        self.umbra_slots = asyncio.Semaphore(4)
         self.assembly_slot = asyncio.Lock()
 
     @staticmethod
     def tracked(path, query):
+        if UMBRA_PATH.fullmatch(path):
+            try:
+                return download_attempt(query) is not None
+            except ValueError:
+                return False
         return bool(DOWNLOAD_PATH.fullmatch(path)) or (
             path == '/api/s2/bands' and parse_qs(query).get(b'action') == [b'download']
         )
@@ -268,7 +280,15 @@ class DownloadTransferMiddleware:
                     outcome = 'completed'
 
         try:
-            acquired = await self.acquire_slot(self.slot, receive, stopped)
+            slot = self.umbra_slots if UMBRA_PATH.fullmatch(path) else self.slot
+            if re.fullmatch(r'/api/s[12]/(?:s3/)?download', path):
+                product = parse_qs(query.decode('utf8', errors='replace')).get('product_id', [''])[-1]
+                source = 'S3' if '/s3/' in path else 'OData'
+                slot = self.transfers.zip_queue.ticket(source, product)
+                self.transfers.update(job, zip_source=source)
+            acquired = await self.acquire_slot(slot, receive, stopped)
+            if slot is self.umbra_slots:
+                scope['umbra_cancel_check'] = partial(self.transfers.check_cancelled, job)
             self.transfers.check_cancelled(job)
             if not acquired:
                 return
@@ -314,9 +334,12 @@ class DownloadTransferMiddleware:
             raise
         finally:
             try:
-                if scene is not None and scene.result is not None and (
-                        scene.temporary_result or outcome != 'completed'):
-                    await to_thread.run_sync(partial(scene.result.unlink, missing_ok=True))
+                if scene is not None:
+                    with CancelScope(shield=True):
+                        if scene.delivery_directory is not None:
+                            await to_thread.run_sync(remove_delivery, scene.delivery_directory)
+                        elif scene.result is not None and (scene.temporary_result or outcome != 'completed'):
+                            await to_thread.run_sync(partial(scene.result.unlink, missing_ok=True))
             except OSError:
                 logger.warning('Could not remove scene export for transfer %s', job)
             finally:
@@ -329,7 +352,7 @@ class DownloadTransferMiddleware:
                 if assembling:
                     self.assembly_slot.release()
                 if acquired:
-                    self.slot.release()
+                    slot.release()
 
 
 def register_task_center(api, series_store, batch_store, frame_store,
@@ -338,116 +361,25 @@ def register_task_center(api, series_store, batch_store, frame_store,
     transfers = DownloadTransfers()
     api.add_middleware(DownloadTransferMiddleware, transfers=transfers)
 
-    def all_tasks():
-        items = transfers.snapshot()
-        for job in series_store.list_jobs():
-            job_id = job['job_id']
-            items.append({
-                'id': job_id, 'kind': 'timeseries', 'status': job['status'],
-                'stage': job.get('stage'), 'created': job['created'],
-                'parameters': {key: job['parameters'].get(key) for key in
-                               ('dataset', 'selection_mode', 'start_date', 'end_date')},
-                'total': job['total'], 'processed': job['processed'],
-                'succeeded': job['succeeded'], 'failed': job['failed'], 'error': job['error'],
-                'download_url': f'/api/timeseries/jobs/{job_id}/download'
-                if job['status'] in ('completed', 'partial') and
-                   (series_store._job_dir(job_id) / 'timeseries.zip').is_file() else None,
-            })
-        for batch in batch_store.list_batches():
-            years = batch['years']
-            items.append({
-                'id': batch['batch_id'], 'kind': 'annual', 'status': batch['status'],
-                'created': batch['created'], 'parameters': {key: batch['parameters'].get(key)
-                    for key in ('dataset', 'selection_mode', 'start_date', 'end_date')},
-                'stage': str(batch['current_year']) if batch['current_year'] else None,
-                'total': sum(year['total'] or 0 for year in years) if all(year['total'] is not None for year in years) else None,
-                'processed': sum(year['processed'] for year in years),
-                'succeeded': sum(year['succeeded'] for year in years),
-                'failed': sum(year['failed'] for year in years),
-                'error': batch['error'], 'years': years,
-            })
-        with frame_store.connect() as db:
-            rows = db.execute('SELECT data,created FROM jobs ORDER BY created DESC').fetchall()
-        for row in rows:
-            job = json.loads(row['data'])
-            job_id = job['job_id']
-            items.append({
-                'id': job_id, 'kind': 'frame', 'status': job['status'],
-                'stage': job.get('stage'), 'created': row['created'],
-                'total': job['total'], 'processed': job['processed'],
-                'succeeded': job['succeeded'], 'failed': job['failed'],
-                'error': job.get('error'),
-                'download_url': f'/api/matched-frame/jobs/{job_id}/download'
-                if job['status'] in ('completed', 'partial') and job['succeeded'] and
-                   (frame_store.job_dir(job_id) / 'result.zip').is_file() else None,
-            })
-        esri = esri_provider()
-        with esri._lock:
-            jobs = list(esri._jobs.values())
-            for job in jobs:
-                job_id = job['job_id']
-                progress = job.get('progress') or {}
-                items.append({
-                    'id': job_id, 'kind': 'esri', 'status': job['status'],
-                    'created': job.get('created', 0), 'parameters': {'dataset': 'Esri World Imagery'},
-                    'total': progress.get('total'), 'processed': progress.get('processed', 0),
-                    'succeeded': progress.get('succeeded', 0), 'failed': progress.get('failed', 0),
-                    'error': job.get('error'),
-                    'download_url': f'/api/esri/jobs/{job_id}/download'
-                    if job['status'] in ('completed', 'partial') and
-                       (esri.root / job_id / 'imagery.tif').is_file() else None,
-                })
-        download_store = download_store_provider()
-        if download_store is not None:
-            with download_store.connect() as db:
-                rows = db.execute('SELECT payload FROM download_jobs ORDER BY created_at DESC').fetchall()
-            for row in rows:
-                job = json.loads(row['payload'])
-                job_id = job['id']
-                available = (job['state'] == 'completed' and
-                             download_store.get_artifact(job.get('artifact_key')) is not None)
-                state = 'expired' if job['state'] == 'completed' and not available else job['state']
-                items.append({
-                    'id': job_id, 'kind': 'sentinel2', 'status': state,
-                    'stage': job.get('stage'), 'created': job.get('created_at', 0),
-                    'parameters': {'dataset': 'sentinel2'},
-                    'total': job.get('tiles_total'), 'processed': job.get('tiles_verified', 0),
-                    'succeeded': job.get('tiles_verified', 0), 'failed': 0,
-                    'error': job.get('error_code'),
-                    'download_url': f'/api/download-jobs/{job_id}/file' if available else None,
-                })
-        with series_store._connect() as db:
-            hidden = {(row['kind'], row['id']) for row in db.execute('SELECT kind,id FROM hidden_tasks')}
+    history = TaskHistory(transfers, series_store, batch_store, frame_store,
+                          esri_provider, download_store_provider)
 
-        def order(item):
-            created = item.get('created') or 0
-            if item['kind'] == 'transfer' and item['status'] == 'queued':
-                return (1, created)
-            return (0 if item['status'] in ACTIVE else 2, -created)
-
-        return sorted((item for item in items if (item['kind'], item['id']) not in hidden),
-                      key=order)
-
-    def find(kind, job_id):
-        return next((item for item in all_tasks() if item['kind'] == kind and item['id'] == job_id), None)
+    @api.put('/api/tasks/zip-limit')
+    async def set_zip_limit(limit: int = Query(..., ge=0)):
+        transfers.zip_queue.configure(limit)
+        return {'zip_limit': limit}
 
     @api.get('/api/tasks')
     def list_tasks(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
                    status: str = Query('all', pattern='^(all|active|finished)$')):
-        items = all_tasks()
-        counts = {'active': sum(item['status'] in ACTIVE for item in items),
-                  'finished': sum(item['status'] not in ACTIVE for item in items)}
-        if status != 'all':
-            items = [item for item in items if (item['status'] in ACTIVE) == (status == 'active')]
-        return {'items': items[offset:offset + limit], 'total': len(items), 'offset': offset,
-                'limit': limit, 'counts': counts}
+        return {**history.page(offset, limit, status), 'zip_limit': transfers.zip_queue.limit}
 
     @api.post('/api/tasks/{kind}/{job_id}/cancel')
     def cancel_task(kind: str, job_id: str):
         if kind == 'transfer':
             return transfers.cancel(job_id)
-        job = find(kind, job_id)
-        if job is None:
+        status = history.status(kind, job_id)
+        if status is None:
             raise HTTPException(404, 'Không tìm thấy tác vụ.')
         if kind == 'timeseries':
             return series_store.cancel_job(job_id)
@@ -463,8 +395,8 @@ def register_task_center(api, series_store, batch_store, frame_store,
 
     @api.get('/api/tasks/{kind}/{job_id}/files')
     def task_file_size(kind: str, job_id: str):
-        job = find(kind, job_id)
-        if job is None:
+        status = history.status(kind, job_id)
+        if status is None:
             raise HTTPException(404, 'Không tìm thấy tác vụ.')
         if kind == 'timeseries':
             directory = series_store._job_dir(job_id)
@@ -489,10 +421,10 @@ def register_task_center(api, series_store, batch_store, frame_store,
 
     @api.delete('/api/tasks/{kind}/{job_id}')
     def hide_task(kind: str, job_id: str, delete_files: bool = False):
-        job = find(kind, job_id)
-        if job is None:
+        status = history.status(kind, job_id)
+        if status is None:
             raise HTTPException(404, 'Không tìm thấy tác vụ.')
-        if job['status'] in ACTIVE:
+        if status in ACTIVE:
             raise HTTPException(409, 'Hãy dừng tác vụ trước khi xóa khỏi danh sách.')
         if delete_files and kind not in ('timeseries', 'annual'):
             raise HTTPException(409, 'Loại tác vụ này chưa hỗ trợ xóa tệp kết quả.')

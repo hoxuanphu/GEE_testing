@@ -6,6 +6,32 @@
   const status = get('taskCenterStatus');
   const filter = get('taskFilter');
   const limit = 20;
+  const zipForm = get('zipSettings');
+  const zipInput = get('zipLimit');
+  let editingZip = false;
+  if (zipForm && zipInput) {
+    zipInput.addEventListener('input', () => {
+      editingZip = true;
+      get('zipNotice').textContent = '';
+    });
+    zipForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const value = zipInput.valueAsNumber || 0;
+      editingZip = true;
+      zipInput.disabled = true;
+      try {
+        const response = await fetch('/api/tasks/zip-limit?limit=' + value, {method: 'PUT'});
+        if (!response.ok) throw new Error();
+        get('zipNotice').textContent = value ? '?? ??t t?i ?a ' + value + ' lu?ng.' : '?? b?t t? ??ng.';
+        editingZip = false;
+        refresh();
+      } catch {
+        get('zipNotice').textContent = 'Kh?ng l?u ???c gi?i h?n. H?y th? l?i.';
+      } finally {
+        zipInput.disabled = false;
+      }
+    });
+  }
   const active = new Set(['queued', 'running', 'cancelling', 'pausing']);
   const labels = {
     queued: 'Đang chờ', running: 'Đang chạy', cancelling: 'Đang hủy',
@@ -96,7 +122,7 @@
                    element('span', phase || labels[item.status] || item.status, 'task-state'));
     article.append(heading);
     const params = item.parameters || {};
-    const info = [params.dataset, params.selection_mode,
+    const info = [item.zip_source && 'CDSE ' + item.zip_source, params.dataset, params.selection_mode,
                   params.start_date && params.end_date ? `${params.start_date} → ${params.end_date}` : null]
       .filter(Boolean).join(' · ');
     if (info) article.append(element('p', info, 'hint'));
@@ -164,6 +190,7 @@
     const expanded = new Set([...list.querySelectorAll('details[open]')].map(node => node.dataset.taskDetails));
     const focused = document.activeElement;
     const focusKey = focused?.dataset?.action ? {action: focused.dataset.action, id: focused.dataset.id} : null;
+    if (zipInput && !editingZip) zipInput.value = data.zip_limit || '';
     list.replaceChildren(...data.items.map(card));
     for (const details of list.querySelectorAll('details[data-task-details]')) {
       details.open = expanded.has(details.dataset.taskDetails);
@@ -180,7 +207,7 @@
   }
 
   async function refresh() {
-    if (pending) return;
+    if (pending || document.hidden) return;
     pending = true;
     const version = ++requestVersion;
     const requestedOffset = offset;
@@ -214,7 +241,10 @@
     } finally {
       pending = false;
       clearTimeout(timer);
-      timer = setTimeout(refresh, refreshAgain ? 0 : downloadsActive && !document.hidden ? 600 : 2000);
+      if (!document.hidden) {
+        const fast = downloadsActive && !get('workspaceJobs').hidden;
+        timer = setTimeout(refresh, refreshAgain ? 0 : fast ? 600 : 2000);
+      }
     }
   }
 
@@ -266,7 +296,10 @@
   filter.addEventListener('change', () => { offset = 0; previous = ''; refresh(); });
   get('taskPrevious').addEventListener('click', () => { offset = Math.max(0, offset - limit); previous = ''; refresh(); });
   get('taskNext').addEventListener('click', () => { offset += limit; previous = ''; refresh(); });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearTimeout(timer);
+    else refresh();
+  });
   document.querySelector('[data-workspace-view="jobs"]').addEventListener('click', refresh);
   window.TaskCenter = Object.freeze({
     refresh,
