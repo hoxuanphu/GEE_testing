@@ -1,7 +1,7 @@
 """Local search index for the public Umbra SAR bucket."""
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import dataclass
@@ -16,7 +16,7 @@ import re
 import sqlite3
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
-from urllib.parse import quote, unquote_plus
+from urllib.parse import quote, unquote, unquote_plus, urlsplit
 from uuid import uuid4
 
 from defusedxml.ElementTree import fromstring
@@ -29,6 +29,9 @@ from shapely.prepared import prep
 
 
 BUCKET_URL = 'https://s3.us-west-2.amazonaws.com/umbra-open-data-catalog'
+ICEYE_URL = 'https://iceye-open-data-catalog.s3.us-west-2.amazonaws.com'
+ICEYE_PREFIXES = ('data/', 'stac-items/')
+SICD_NAME = re.compile(r'(?P<stem>.+)_SICD\.(?:nitf|ntf)$', re.I)
 PREFIXES = ('open-data/', 'sar-data/tasks/', 'sar-data/task-data/')
 ATTRIBUTION = 'Umbra Lab, Inc. · Umbra Open Data · CC BY 4.0'
 LICENSE_URL = 'https://creativecommons.org/licenses/by/4.0/'
@@ -57,10 +60,11 @@ class Object:
 
 
 def object_url(path: str) -> str:
-    if (not path.startswith(PREFIXES) or '\\' in path or
+    if (not path.startswith(PREFIXES + ICEYE_PREFIXES) or '\\' in path or
             any(part in ('', '.', '..') for part in path.split('/'))):
         raise ValueError('Invalid Umbra object path')
-    return BUCKET_URL + '/' + quote(path, safe='/')
+    bucket = ICEYE_URL if path.startswith(ICEYE_PREFIXES) else BUCKET_URL
+    return bucket + '/' + quote(path, safe='/')
 
 
 def small_get(session, url, *, params=None, headers=None, max_bytes=2 * 1024**2):
@@ -87,10 +91,11 @@ def small_get(session, url, *, params=None, headers=None, max_bytes=2 * 1024**2)
 
 
 def list_objects(session, prefix):
+    bucket = ICEYE_URL if prefix.startswith(ICEYE_PREFIXES) else BUCKET_URL
     params = {'list-type': '2', 'prefix': prefix, 'encoding-type': 'url', 'max-keys': 1000}
     seen = set()
     for _ in range(500):
-        root = fromstring(small_get(session, BUCKET_URL + '/', params=dict(params)))
+        root = fromstring(small_get(session, bucket + '/', params=dict(params)))
         if root.tag.rsplit('}', 1)[-1] != 'ListBucketResult':
             raise ValueError('Invalid Umbra listing')
         for item in root.findall('{*}Contents'):
@@ -203,6 +208,9 @@ def _sidecar_rank(sidecar, stem):
 
 
 class Catalog:
+    prefixes = PREFIXES
+    products = ('GEC', 'SICD')
+
     def __init__(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / 'catalog.sqlite3'
@@ -230,15 +238,23 @@ class Catalog:
         row = db.execute('SELECT data FROM version').fetchone()
         return json.loads(row[0]) if row else None
 
+    @staticmethod
+    def _state(db, version, running):
+        if running:
+            return 'refreshing'
+        failed = db.execute('SELECT 1 FROM refresh_failure').fetchone() is not None
+        if failed:
+            return 'stale' if version else 'failed'
+        return 'ready' if version else 'empty'
+
     def status(self):
         with closing(self._connect()) as db:
-            version = self._version(db)
-            failed = db.execute('SELECT 1 FROM refresh_failure').fetchone() is not None
-        with self._lock:
-            state = ('refreshing' if self._running else ('stale' if version else 'failed') if failed
-                     else 'ready' if version else 'empty')
-            progress = self._progress.copy() if self._running else {}
-        return {'state': state, 'prefixes': list(PREFIXES), **(version or {}), **progress}
+            with self._lock:
+                db.execute('BEGIN')
+                version = self._version(db)
+                state = self._state(db, version, self._running)
+                progress = self._progress.copy() if self._running else {}
+        return {'state': state, 'prefixes': list(self.prefixes), **(version or {}), **progress}
 
     def start(self):
         with self._lock:
@@ -246,7 +262,7 @@ class Catalog:
                 self._stop.clear()
                 self._running = True
                 self._progress = {'stage': 'listing'}
-                self._thread = Thread(target=self._run_refresh, name='umbra-index', daemon=True)
+                self._thread = Thread(target=self._run_refresh, name=type(self).__name__ + '-index', daemon=True)
                 self._thread.start()
         return self.status()
 
@@ -274,7 +290,7 @@ class Catalog:
             return True
         except Exception:
             if not self._stop.is_set():
-                log.exception('Umbra catalogue refresh failed')
+                log.exception('%s refresh failed', type(self).__name__)
                 try:
                     with closing(self._connect()) as db, db:
                         db.execute('INSERT OR IGNORE INTO refresh_failure VALUES (1)')
@@ -292,17 +308,21 @@ class Catalog:
                 self._check()
                 name = PurePosixPath(obj.path).name
                 if obj.size > 0 and obj.etag and (
-                    GEC_NAME.fullmatch(name) or name.lower().endswith(SIDECAR_SUFFIXES)
+                    GEC_NAME.fullmatch(name) or SICD_NAME.fullmatch(name) or name.lower().endswith(SIDECAR_SUFFIXES)
                     or (obj.size <= 512 * 1024 and PREVIEW_NAME.fullmatch(name))
                 ):
                     groups[obj.path.rsplit('/', 1)[0]].append(obj)
         return groups
 
-    def _build(self):
+    def _groups(self):
         groups = {}
-        with ThreadPoolExecutor(max_workers=len(PREFIXES)) as executor:
-            for listed in executor.map(self._scan, PREFIXES):
+        with ThreadPoolExecutor(max_workers=len(self.prefixes)) as executor:
+            for listed in executor.map(self._scan, self.prefixes):
                 groups.update(listed)
+        return groups
+
+    def _build(self):
+        groups = self._groups()
         with closing(self._connect()) as db:
             cached = {path: (etag, data) for path, etag, data in db.execute('SELECT * FROM metadata')}
 
@@ -343,8 +363,10 @@ class Catalog:
                 with self._lock:
                     self._progress['processed'] += len(batch)
         if skipped and not scenes:
-            raise ValueError('No usable metadata in the Umbra catalogue')
+            raise ValueError('No usable SAR metadata')
+        counts = Counter(s['product'] for s in scenes)
         version = {
+            'product_counts': {p: counts[p] for p in self.products},
             'generation': uuid4().hex,
             'updated_at': datetime.now(timezone.utc).isoformat(),
             'count': len(scenes),
@@ -365,17 +387,22 @@ class Catalog:
     def _group(self, objects, cached, session):
         found, metadata = [], {}
         invalid = set()
-        assets, previews, sidecars = [], {}, []
+        assets, previews, sidecars, detected = [], {}, [], {}
         for obj in sorted(objects, key=lambda o: o.path):
             name = PurePosixPath(obj.path).name
             if match := GEC_NAME.fullmatch(name):
-                assets.append((match['stem'].lower(), obj))
+                stem = match['stem'].lower()
+                assets.append((stem, obj, 'GEC'))
+                if name.lower() in (stem + '_gec.tif', stem + '_gec.tiff'):
+                    detected[stem] = obj
+            elif match := SICD_NAME.fullmatch(name):
+                assets.append((match['stem'].lower(), obj, 'SICD'))
             elif match := PREVIEW_NAME.fullmatch(name):
                 previews.setdefault(match['stem'].lower(), obj)
             else:
                 sidecars.append(obj)
-        single_acquisition = len({stem for stem, _ in assets}) == 1
-        for stem, asset in assets:
+        single_acquisition = len({stem for stem, _, _ in assets}) == 1
+        for stem, asset, product in assets:
             self._check()
             filename = PurePosixPath(asset.path).name
             candidates = sorted(sidecars, key=lambda o: (_sidecar_rank(o, stem), o.path))
@@ -400,11 +427,13 @@ class Catalog:
                     continue
                 metadata[sidecar.path] = (sidecar.etag, raw)
                 row = dict(parsed, id=sha256(asset.path.encode()).hexdigest(),
-                           object_path=asset.path, filename=filename,
+                           object_path=asset.path, filename=filename, product=product,
                            size_bytes=asset.size, etag=asset.etag,
                            metadata_path=sidecar.path, metadata_etag=sidecar.etag)
                 if preview := previews.get(stem):
                     row.update(preview_path=preview.path, preview_etag=preview.etag)
+                if product == 'SICD' and stem in detected:
+                    row['browse'] = browse_asset(detected[stem], 'GEC')
                 found.append(row)
                 break
         return found, metadata, len(assets) - len(found)
@@ -414,22 +443,89 @@ class Catalog:
             row = db.execute('SELECT data FROM metadata WHERE path=? AND etag=?', (path, etag)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def search(self, geometry, start: str, stop: str):
+    def search(self, geometry, start: str | None = None, stop: str | None = None, product=None):
+        product = product or self.products[0]
         roi = normalize_geometry(geometry)
         west, south, east, north = roi.bounds
         prepared = prep(roi)
         with closing(self._connect()) as db:
-            db.execute('BEGIN')
-            version = self._version(db)
-            if version is None:
-                raise CatalogNotReady
-            rows = db.execute(
-                'SELECT data FROM scenes WHERE captured >= ? AND captured < ? '
-                'AND east >= ? AND north >= ? AND west <= ? AND south <= ? '
-                'ORDER BY captured DESC, id', (start, stop, west, south, east, north))
+            with self._lock:
+                db.execute('BEGIN')
+                version = self._version(db)
+                if version is None:
+                    raise CatalogNotReady
+                version['state'] = self._state(db, version, self._running)
+            query = ('SELECT data FROM scenes '
+                     'WHERE east >= ? AND north >= ? AND west <= ? AND south <= ?')
+            parameters = (west, south, east, north)
+            if start is not None and stop is not None:
+                query += ' AND captured >= ? AND captured < ?'
+                parameters += (start, stop)
+            rows = db.execute(query + ' ORDER BY captured DESC, id', parameters)
             scenes = []
             for data, in rows:
                 scene = json.loads(data)
-                if prepared.intersects(shape(scene['footprint'])):
+                if scene.get('product', 'GEC') == product and prepared.intersects(shape(scene['footprint'])):
                     scenes.append(scene)
         return version, scenes
+
+
+def browse_asset(obj, product):
+    return dict(object_path=obj.path, etag=obj.etag, size_bytes=obj.size, product=product)
+
+
+class IceyeCatalog(Catalog):
+    prefixes = ICEYE_PREFIXES
+    products = ('GRD', 'SLC', 'CSI')
+
+    def _groups(self):
+        # Match STAC references to the public listing for sizes and immutable ETags.
+        assets, items = {}, {}
+        with requests.Session() as session:
+            for prefix in self.prefixes:
+                for obj in list_objects(session, prefix):
+                    self._check()
+                    if not obj.etag or not obj.size:
+                        continue
+                    if prefix == 'data/':
+                        assets[obj.path] = obj
+                    elif obj.path.endswith('.json') and not obj.path.startswith(('stac-items/summary/', 'stac-items/pairs/')):
+                        items[obj.path] = (obj, assets)
+        if not items or not assets:
+            raise ValueError('Empty ICEYE listing')
+        return items
+
+    def _group(self, group, cached, session):
+        item, listing = group
+        old_etag, raw = cached.get(item.path, (None, None))
+        try:
+            if old_etag != item.etag:
+                raw = json.dumps(get_sidecar(item, session=session), allow_nan=False)
+            doc = json.loads(raw)
+            parsed = normalize_metadata(doc)
+            assets = {}
+            for key, entry in doc['assets'].items():
+                url = urlsplit(entry['href'])
+                if url.scheme == 'https' and url.hostname in (
+                        'iceye-open-data-catalog.s3.amazonaws.com', urlsplit(ICEYE_URL).hostname):
+                    obj = listing.get(unquote(url.path.lstrip('/')))
+                    if obj:
+                        assets[key] = obj
+        except (KeyError, ValueError, TypeError, AttributeError, ShapelyError):
+            return [], {}, 1
+        rows = []
+        for product in self.products:
+            obj = assets.get(product.lower() + '-cog')
+            if not obj:
+                continue
+            row = dict(parsed, id=sha256(obj.path.encode()).hexdigest(), product=product,
+                       object_path=obj.path, filename=PurePosixPath(obj.path).name,
+                       size_bytes=obj.size, etag=obj.etag, metadata_path=item.path, metadata_etag=item.etag)
+            if 'qlk-cog' in assets:
+                row['browse'] = browse_asset(assets['qlk-cog'], 'QLK')
+            elif 'grd-cog' in assets:
+                row['browse'] = browse_asset(assets['grd-cog'], 'GRD')
+            if 'graphic' in assets and assets['graphic'].size <= 2 * 1024**2:
+                row.update(preview_path=assets['graphic'].path, preview_etag=assets['graphic'].etag)
+            rows.append(row)
+        return rows, {item.path: (item.etag, raw)}, int(not rows)
