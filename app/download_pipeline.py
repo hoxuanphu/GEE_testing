@@ -40,7 +40,8 @@ def export_plan(snapshot, settings):
         latitude=request['lat']
     if grid:
         bbox=source_bbox(bbox,scale,latitude)
-    bands=s2_export_bands(request.get('s2_auxiliary_bands'), s2_band_preset=request.get('s2_band_preset'))
+    bands=s2_export_bands(request.get('s2_auxiliary_bands'), s2_band_preset=request.get('s2_band_preset'),
+                          s2_level=request.get('s2_level'))
     tiles=plan_tiles(snapshot.selection_hash,bands,bbox,scale)
     key=artifact_key(snapshot.selection_hash,tiles,grid,settings.writer_options())
     # GEE's EPSG:4326 download grid is anchored at zero and covers each

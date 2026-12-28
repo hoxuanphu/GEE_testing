@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 
 from .request_timing import SearchTimingMiddleware, measure_call
 from .local_access import LocalAccessMiddleware
+from .scene_delivery import cleanup_deliveries
 from . import cdse, imagery, scene_thumbnails
 from .scene_snapshots import SceneSnapshots
 from .download_metrics import DownloadTimingMiddleware, measure as measure_download
@@ -189,6 +190,7 @@ async def _lifespan(application):
     if not task_lock.acquire():
         raise RuntimeError('Một server khác đang quản lý thư mục tải này.')
     try:
+        await asyncio.to_thread(cleanup_deliveries, _DOWNLOADS_DIR)
         async with _application_lifespan(application):
             yield
     finally:

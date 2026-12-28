@@ -95,6 +95,7 @@ class SceneExport:
         self.reserved = False
         self.result = None
         self.temporary_result = False
+        self.delivery_directory = None
 
     def reserve(self, path, logical_bytes):
         self.check()

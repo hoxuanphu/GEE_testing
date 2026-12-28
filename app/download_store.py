@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import sqlite3
+from stat import S_ISREG
 import time
 
 from .download_models import FrozenSelection, PIPELINE_VERSION, canonical, TileReceipt, Attempt
@@ -274,12 +275,26 @@ class SelectionStore:
 
     def get_artifact(self, artifact_key):
         receipt=self.get_artifact_record(artifact_key)
-        if receipt is None:
-            return None
-        path=self._artifact_path(receipt.filename)
-        if not path.is_file() or path.stat().st_size!=receipt.size:
-            return None
-        return receipt
+        return receipt if receipt is not None and self._artifact_exists(receipt) else None
+
+    def _artifact_exists(self, receipt):
+        try:
+            status = self._artifact_path(receipt.filename).stat()
+        except OSError:
+            return False
+        return S_ISREG(status.st_mode) and status.st_size == receipt.size
+
+    def available_artifact_keys(self, db, keys):
+        if not keys:
+            return set()
+        placeholders = ','.join('?' for _ in keys)
+        rows = db.execute(
+            f"""SELECT a.artifact_key, a.payload FROM artifacts a
+                WHERE a.artifact_key IN ({placeholders})
+                AND NOT EXISTS (SELECT 1 FROM invalid_artifacts i WHERE i.artifact_key=a.artifact_key)""",
+            tuple(keys),
+        )
+        return {key for key, payload in rows if self._artifact_exists(TileReceipt(**json.loads(payload)))}
 
     def get_artifact_record(self,artifact_key):
         with self.connect() as db:
